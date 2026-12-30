@@ -32,7 +32,7 @@ func TestPairingLinksAndStoresTheCredential(t *testing.T) {
 	o := testOptions(t, f)
 	c := New(o)
 	configs := make(chan string, 8)
-	c.OnRecord(poplink.TConfig, func(rec any) { configs <- rec.(*poplink.Config).PopName })
+	c.OnRecord(poplink.TConfig, func(rec poplink.Record) { configs <- rec.(*poplink.Config).PopName })
 	run(t, c)
 
 	tok, err := pops.NewPairingToken()
@@ -338,7 +338,7 @@ func TestByeReadsIntoTheState(t *testing.T) {
 func TestLinkLossGoesOfflineAndRedials(t *testing.T) {
 	f := newFakeHome(t)
 	c, l := linkUp(t, f, testOptions(t, f), poplink.Config{PopName: "p"})
-	if err := c.SendHealth([]adminapi.HealthLine{{Key: "dns", OK: true}}); err != nil {
+	if err := c.Send(poplink.Health{Lines: []adminapi.HealthLine{{Key: "dns", OK: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	if h := expect[*poplink.Health](t, l); len(h.Lines) != 1 || h.Lines[0].Key != "dns" {

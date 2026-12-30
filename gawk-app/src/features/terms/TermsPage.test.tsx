@@ -118,4 +118,22 @@ describe('TermsPage', () => {
     render(<TermsPage />);
     await waitFor(() => expect(screen.getByText(/governed by the laws of Finland/i)).toBeTruthy());
   });
+
+  // R100 (docs/103 §5.7, §5.8, OD20, OD25).
+  it('carries the zero-tolerance clause and the Report and Block paragraph', () => {
+    mockFetch(() => new Response('', { status: 404 }));
+    render(<TermsPage />);
+    expect(screen.getByText('There is no tolerance for objectionable content or abusive users.')).toBeTruthy();
+    expect(screen.getByText('Report and block.')).toBeTruthy();
+  });
+
+  it('shows the deployment contact under the terms, and nothing when unset', () => {
+    mockFetch(() => new Response('', { status: 404 }));
+    render(<TermsPage />);
+    expect(screen.queryByTestId('operator-contact')).toBeNull();
+    cleanup();
+    window.__GAWK_CONFIG__ = { operatorContact: 'info@tuhismedia.fi' };
+    render(<TermsPage />);
+    expect(screen.getByTestId('operator-contact').textContent).toBe('Contact: info@tuhismedia.fi');
+  });
 });

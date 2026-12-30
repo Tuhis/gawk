@@ -239,6 +239,22 @@ tile.
 - **Drain**: on pod drain the holder releases the lease (holder cleared,
   generation kept) after closing sessions with 4002, so the next join
   claims without waiting for staleness.
+- **Where generations start**: a CR's first lease (a mint, or the first
+  take of a CR with no lease) takes the time of that take in milliseconds,
+  and every later take adds one. *(Changed 2026-12-30: it was 1.)* The
+  generation is the room's home epoch (docs/80 D7), and participant IDs
+  start at 1 with every home, so a CR deleted and created again under the
+  same code must not repeat its predecessor's generations, or a report
+  from the first room names a person in the second (docs/103 D15).
+- **A CR's delete is about that CR, not the code**: the informer may hand
+  the first CR's delete to the handlers after a recreated CR was added and
+  even taken, so the store ignores a delete whose UID is not the held
+  lease's (or, when it holds none, the cached CR's). Matching by name ended
+  the new room. So that skip never leaves an old room running, a renew that
+  finds its CR gone ends the room itself instead of waiting for the delete
+  event, and a room's end deletes a CR only if its UID is the one the room
+  was on (a recreated dynamic CR with no lease yet looked like this pod's).
+  *(Added 2026-12-30.)*
 - **Janitor**: deletes dynamic `Room` CRs whose lease is stale past a
   long window *and* whose `emptySince` is older than the empty grace, and
   nothing else. Static CRs are never janitored.
@@ -584,8 +600,7 @@ viewer uses today. Concretely:
   and (revision 2026-09-05) it stays until closed rather than fading with
   the overlays — the pin it first shipped with is gone. It holds the
   streaming list (per-POV viewer count, creator's detach), the roster
-  with the reserved speaking slot per person, the reserved chat area and
-  message input, nickname and the copy actions. On a phone it is a
+  with the reserved speaking slot per person, nickname and the copy actions. On a phone it is a
   bottom sheet.
 - **Own tile**: an accent ring and a glass bar inside the tile with
   Stop, Source, Quality, Stats and Detach; it fades with the chrome.
@@ -993,7 +1008,7 @@ the manual pass outcome.
   shape)"; the room registry is its own object, so it has its own
   carry-all mapping in `cmd/gawk-server/main.go` and its own
   `TestRoomOptionsCarryAllKnobs`. The one room fact the hub needs — "is
-  this ID a live room code" — is `hub.Options.IDReserved`.
+  this ID a live room code" — is `hub.Hooks.IDReserved`.
 - **`/statusz` gains its section through `ops.StatuszHandler`, not
   `hub.RegistryStats`**, so the hub stays room-free; with `-rooms` off the
   section is omitted and the document is byte-identical.
@@ -1056,9 +1071,9 @@ the manual pass outcome.
   editable while live — the engine sends `SetNickname` and, when the
   broadcast is attached, an idempotent re-`Attach` carrying the new label
   (the relay refreshes a label on re-attach, §4.8). `-room-label` /
-  `GAWK_ROOM_LABEL` and pubsim's `-label` are parsed as deprecated no-ops
-  with a warning; a profile still holding `roomLabel` loads and drops the
-  key on save.
+  `GAWK_ROOM_LABEL` are parsed as deprecated no-ops with a warning; a
+  profile still holding `roomLabel` loads and drops the key on save.
+  gawk-pubsim's `-label` is gone; its `-nick` names both.
 - **The telemetry room key is shape-validated, not authenticated.** The
   R28 session token binds broadcast key and role only, and a session can
   enter a room after its token was minted, so `roomKey` on a batch is a
@@ -1107,7 +1122,7 @@ the manual pass outcome.
   fire on the **origin** pod, which need not be the room's home, so on
   the home the refresh poll is the lifecycle for an off-pod attachment —
   it flips the tile to away when the lease enters grace and, with
-  `roomsrv.Options.UnknownIsExpired` (set only by the cluster seams),
+  a shared store (`roomsrv.Store.Shared`, true only in cluster mode),
   removes the attachment with reason expired once the lease is gone,
   notifying participants and rewriting `status.attachments`. §6's "away
   within the broadcast grace; detached and removed from the CR after it"

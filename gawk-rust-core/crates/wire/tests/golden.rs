@@ -594,6 +594,7 @@ fn golden_relay_identity() {
             server_version: "1.42.0",
             name: "gawk home",
             notices: 0,
+            terms_url: "",
         },
     )
     .unwrap();
@@ -611,6 +612,7 @@ fn golden_relay_identity() {
             server_version: "1.42.0",
             name: "",
             notices: 0,
+            terms_url: "",
         },
     )
     .unwrap();
@@ -632,6 +634,7 @@ fn golden_relay_identity_screening() {
             server_version: "1.42.0",
             name: "gawk home",
             notices: RELAY_NOTICE_SCREENING,
+            terms_url: "",
         },
     )
     .unwrap();
@@ -4611,5 +4614,327 @@ fn ask_parsers_never_panic_and_round_trip_what_they_accept() {
                 check(&patch(&seed, i, v));
             }
         }
+    }
+}
+
+// --- R100 reports and the RelayIdentity terms URL (docs/103 D2, D4) --------
+// Byte-identical to gawk-server/wire/report_test.go and gawk-app's
+// wire-report.test.ts.
+
+const GOLDEN_REPORT: &str = "01220003000472756465";
+const GOLDEN_REPORT_ACK: &str = "012300";
+const GOLDEN_ROOM_REPORT_STREAM: &str = "0116a000070101064142434445460000";
+const GOLDEN_ROOM_REPORT_PERSON: &str = "0116a0000803020005000472756465";
+const GOLDEN_ROOM_REPORT_VOICE: &str = "0116a0000904030000002a03426f6200047370616d";
+const GOLDEN_ROOM_REPORT_ACK: &str = "01150000000ca00007";
+/// RoomEventStreamOwners (R100, docs/103 D18): seq 12, ABCDEF attached by
+/// participant 5 and GHJKMN by 9; and with no owners.
+const GOLDEN_ROOM_STREAM_OWNERS: &str = concat!(
+    "01150000000ca1",
+    "02",
+    "06414243444546",
+    "0005",
+    "0647484a4b4d4e",
+    "0009"
+);
+const GOLDEN_ROOM_STREAM_OWNERS_EMPTY: &str = "01150000000ca100";
+const GOLDEN_TERMS_URL: &str = "https://gawk.ioio.fi/#/terms";
+const GOLDEN_TERMS_URL_FIELD: &str = "1c68747470733a2f2f6761776b2e696f696f2e66692f232f7465726d73";
+
+#[test]
+fn golden_report_numbers() {
+    assert_eq!(TYPE_REPORT, 0x22);
+    assert_eq!(TYPE_REPORT_ACK, 0x23);
+    assert_ne!(TYPE_REPORT, TYPE_ROOM_PEEK);
+    assert_ne!(TYPE_REPORT, TYPE_ROOM_KNOCK);
+    assert_eq!(ROOM_COMMAND_REPORT, 0xA0);
+    assert_eq!(ROOM_EVENT_REPORT_ACK, 0xA0);
+    assert_eq!(RELAY_NOTICE_REPORTS & RELAY_NOTICE_SCREENING, 0);
+    assert_eq!(report_category_name(3), Some("harassment"));
+    assert_eq!(report_category_name(7), None);
+}
+
+#[test]
+fn golden_report() {
+    let mut got = Vec::new();
+    append_report(
+        &mut got,
+        &Report {
+            category: 3,
+            note: "rude",
+        },
+    )
+    .unwrap();
+    assert_eq!(to_hex(&got), GOLDEN_REPORT);
+    assert_eq!(
+        parse_report(&got).unwrap(),
+        Report {
+            category: 3,
+            note: "rude"
+        }
+    );
+    let mut ack = Vec::new();
+    append_report_ack(&mut ack);
+    assert_eq!(to_hex(&ack), GOLDEN_REPORT_ACK);
+    parse_report_ack(&ack).unwrap();
+}
+
+#[test]
+fn report_refusals() {
+    let mut v = Vec::new();
+    assert_eq!(
+        append_report(
+            &mut v,
+            &Report {
+                category: 0,
+                note: ""
+            }
+        ),
+        Err(WireError::BadReport)
+    );
+    assert_eq!(
+        append_report(
+            &mut v,
+            &Report {
+                category: 7,
+                note: ""
+            }
+        ),
+        Err(WireError::BadReport)
+    );
+    let long = "a".repeat(281);
+    assert_eq!(
+        append_report(
+            &mut v,
+            &Report {
+                category: 1,
+                note: &long
+            }
+        ),
+        Err(WireError::BadReport)
+    );
+    let wide = "😀".repeat(280);
+    append_report(
+        &mut v,
+        &Report {
+            category: 1,
+            note: &wide,
+        },
+    )
+    .unwrap();
+    let base = from_hex(GOLDEN_REPORT);
+    let mut flags = base.clone();
+    flags[2] = 1;
+    let mut cat = base.clone();
+    cat[3] = 7;
+    let mut trailing = base.clone();
+    trailing.push(0);
+    for bad in [flags, cat, trailing, base[..base.len() - 1].to_vec()] {
+        assert!(parse_report(&bad).is_err());
+    }
+    assert!(parse_report_ack(&[1, TYPE_REPORT_ACK, 1]).is_err());
+    assert!(parse_report_ack(&[1, TYPE_REPORT_ACK, 0, 0]).is_err());
+}
+
+#[test]
+fn golden_room_report() {
+    let cases = [
+        (
+            GOLDEN_ROOM_REPORT_STREAM,
+            RoomCommand {
+                kind: ROOM_COMMAND_REPORT,
+                report_id: 7,
+                report: Report {
+                    category: 1,
+                    note: "",
+                },
+                report_target: ReportTarget {
+                    kind: REPORT_TARGET_STREAM,
+                    broadcast_id: "ABCDEF".into(),
+                    ..ReportTarget::default()
+                },
+                ..RoomCommand::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_REPORT_PERSON,
+            RoomCommand {
+                kind: ROOM_COMMAND_REPORT,
+                report_id: 8,
+                report: Report {
+                    category: 3,
+                    note: "rude",
+                },
+                report_target: ReportTarget {
+                    kind: REPORT_TARGET_PERSON,
+                    participant_id: 5,
+                    ..ReportTarget::default()
+                },
+                ..RoomCommand::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_REPORT_VOICE,
+            RoomCommand {
+                kind: ROOM_COMMAND_REPORT,
+                report_id: 9,
+                report: Report {
+                    category: 4,
+                    note: "spam",
+                },
+                report_target: ReportTarget {
+                    kind: REPORT_TARGET_VOICE_USER,
+                    voice_session: 42,
+                    voice_name: "Bob",
+                    ..ReportTarget::default()
+                },
+                ..RoomCommand::default()
+            },
+        ),
+    ];
+    for (hex, cmd) in cases {
+        let mut got = Vec::new();
+        append_room_command(&mut got, &cmd).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        assert_eq!(parse_room_command(&got).unwrap(), cmd);
+    }
+    let mut ack = Vec::new();
+    append_room_event(
+        &mut ack,
+        &RoomEvent {
+            seq: 12,
+            kind: ROOM_EVENT_REPORT_ACK,
+            report_id: 7,
+            ..RoomEvent::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(to_hex(&ack), GOLDEN_ROOM_REPORT_ACK);
+    let e = parse_room_event(&ack).unwrap();
+    assert_eq!((e.seq, e.kind, e.report_id), (12, ROOM_EVENT_REPORT_ACK, 7));
+}
+
+#[test]
+fn golden_room_stream_owners() {
+    assert_eq!(ROOM_EVENT_STREAM_OWNERS, 0xA1);
+    let owner = |id: &str, pid| RoomStreamOwner {
+        broadcast_id: id.into(),
+        participant_id: pid,
+    };
+    for (hex, owners) in [
+        (
+            GOLDEN_ROOM_STREAM_OWNERS,
+            vec![owner("ABCDEF", 5), owner("GHJKMN", 9)],
+        ),
+        (GOLDEN_ROOM_STREAM_OWNERS_EMPTY, vec![]),
+    ] {
+        let ev = RoomEvent {
+            seq: 12,
+            kind: ROOM_EVENT_STREAM_OWNERS,
+            stream_owners: owners,
+            ..RoomEvent::default()
+        };
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        assert_eq!(parse_room_event(&got).unwrap(), ev);
+    }
+    let two = from_hex(GOLDEN_ROOM_STREAM_OWNERS);
+    let mut bad_id = two.clone();
+    bad_id[9] = b'!';
+    let mut trailing = two.clone();
+    trailing.push(0);
+    for bad in [&two[..two.len() - 1], &bad_id[..], &trailing[..]] {
+        let err = parse_room_event(bad).unwrap_err();
+        assert!(!matches!(err, WireError::UnknownRoomKind { .. }), "{err:?}");
+    }
+}
+
+#[test]
+fn room_report_refusals() {
+    let person = from_hex(GOLDEN_ROOM_REPORT_PERSON);
+    let mutate = |i: usize, v: u8| {
+        let mut b = person.clone();
+        b[i] = v;
+        b
+    };
+    for bad in [
+        mutate(5, 0),
+        mutate(5, 7),
+        mutate(6, 0),
+        mutate(6, 4),
+        person[..person.len() - 1].to_vec(),
+        from_hex("0116a0000904030000002a000000"),
+    ] {
+        assert_eq!(parse_room_command(&bad), Err(WireError::BadRoomCommand));
+    }
+}
+
+#[test]
+fn golden_relay_identity_terms() {
+    let id = |notices, terms_url| RelayIdentity {
+        server_version: "1.42.0",
+        name: "gawk home",
+        notices,
+        terms_url,
+    };
+    let cases = [
+        (GOLDEN_RELAY_IDENTITY.to_string(), id(0, "")),
+        (
+            format!("{GOLDEN_RELAY_IDENTITY}02"),
+            id(RELAY_NOTICE_REPORTS, ""),
+        ),
+        (
+            format!("{GOLDEN_RELAY_IDENTITY}00{GOLDEN_TERMS_URL_FIELD}"),
+            id(0, GOLDEN_TERMS_URL),
+        ),
+        (
+            format!("{GOLDEN_RELAY_IDENTITY}03{GOLDEN_TERMS_URL_FIELD}"),
+            id(3, GOLDEN_TERMS_URL),
+        ),
+    ];
+    for (hex, want) in cases {
+        let mut got = Vec::new();
+        append_relay_identity(&mut got, &want).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        assert_eq!(parse_relay_identity(&got).unwrap(), want);
+    }
+    let both = from_hex(&format!(
+        "{GOLDEN_RELAY_IDENTITY}03{GOLDEN_TERMS_URL_FIELD}027879"
+    ));
+    let parsed = parse_relay_identity(&both).unwrap();
+    assert_eq!(parsed.terms_url, GOLDEN_TERMS_URL);
+    assert!(parsed.takes_reports());
+}
+
+#[test]
+fn relay_identity_drops_a_bad_terms_url() {
+    for field in [
+        format!("13{}", to_hex(b"http://example.com/")),
+        format!("09{}", to_hex(b"https:///")),
+        format!("0d{}", to_hex(b"https://a b/c")),
+        format!("40{}", to_hex(b"https://example.com")),
+        "00".to_string(),
+    ] {
+        let msg = from_hex(&format!("{GOLDEN_RELAY_IDENTITY}02{field}"));
+        let id = parse_relay_identity(&msg).unwrap();
+        assert_eq!(id.terms_url, "");
+        assert_eq!(id.name, "gawk home");
+        assert_eq!(id.notices, RELAY_NOTICE_REPORTS);
+    }
+    assert!(valid_terms_url(&format!("https://{}", "a".repeat(192))));
+    for u in ["http://x", "https://", "https:///x", "https://a b"] {
+        assert!(!valid_terms_url(u));
+        let mut v = Vec::new();
+        let bad = RelayIdentity {
+            server_version: "1",
+            name: "",
+            notices: 0,
+            terms_url: u,
+        };
+        assert_eq!(
+            append_relay_identity(&mut v, &bad),
+            Err(WireError::BadRelayIdentity)
+        );
     }
 }

@@ -5,7 +5,7 @@
 // hand-over (creator grant, armed code, the room's own address) and the way
 // back without a key.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 
 // `views` is every render's props; `mounts` counts mounts, which is what
 // re-dials (useRoomSession keys its dial on the target's content).
@@ -29,6 +29,7 @@ import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
 import { readGrant } from '../room/grantHandoff';
 import { readObsArmed } from './obsRoom';
+import { noteLocalRelay, resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
 import { OBS_ATTACH_RETRIES, OBS_ATTACH_RETRY_MS } from '../room/screen/useObsShare';
 import type { RoomState } from '../../transport/wire';
 
@@ -52,6 +53,34 @@ afterEach(() => {
 });
 
 describe('ObsRoomStarter (R99)', () => {
+  // docs/76 §8: the mint presents the OBS key's token, a credential of home's.
+  it('keeps the tab on its server until the room exists, retries included, then lets an offer move it', async () => {
+    const LAN = 'https://192.168.1.20:4433';
+    const probe = vi.fn(async () => ({ state: 'ok' as const, rttMs: 1, identity: null }));
+    setSwitchDepsForTest({ probe, queryPermission: async () => 'granted' });
+    try {
+      saveObsKey(useTransportStore.getState().serverUrl, KEY);
+      render(<ObsRoomStarter />);
+      act(() => useRoomStore.setState({ status: 'error', errorKind: 'refused' }));
+      noteLocalRelay(
+        { kind: 'offer', offer: { handle: 'pop-uid-1', name: 'Party', validity: 3600, candidates: [{ url: LAN, hashes: [] }] } },
+        'room',
+      );
+      await act(async () => {});
+      expect(probe).not.toHaveBeenCalled();
+      act(() =>
+        useRoomStore.setState({
+          status: 'joined',
+          snapshot: { code: 'QW3ER4', creatorToken: new Uint8Array(16).fill(0xab) } as unknown as RoomState,
+        }),
+      );
+      await waitFor(() => expect(useTransportStore.getState().serverUrl).toBe(LAN));
+    } finally {
+      useTransportStore.getState().clearOfferOverride();
+      resetSwitchForTest();
+    }
+  });
+
   it('mints from the key’s broadcast, armed, under the remembered name', () => {
     saveObsKey(useTransportStore.getState().serverUrl, KEY);
     localStorage.setItem('gawk:nickname', 'Sami');

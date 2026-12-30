@@ -42,6 +42,13 @@
 #                                     profile — dev/compose.screening.yml
 #                                     says why; ./e2e/screening-assert.sh
 #                                     checks it end to end.
+#   docker compose -f docker-compose.yml -f dev/compose.reports.yml up
+#                                     the R100 reports lane: the relay takes
+#                                     reports, the portal pages a pager
+#                                     stand-in, and `mallory` sits in
+#                                     `devroom` to be reported, removed and
+#                                     banned; ./e2e/reports-assert.sh
+#                                     checks it end to end.
 #
 # Images are BUILT FROM THIS CHECKOUT (D15) — a contributor runs the stack to
 # see their own change, so nothing here pulls ghcr.io/tuhis/*.
@@ -470,7 +477,7 @@ services:
     build:
       context: ./gawk-server
       dockerfile: ../dev/Dockerfile.pubsim
-    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-label", "POV A", "-nick", "alice"]
+    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-nick", "alice"]
     depends_on:
       relay:
         condition: service_healthy
@@ -481,7 +488,7 @@ services:
     build:
       context: ./gawk-server
       dockerfile: ../dev/Dockerfile.pubsim
-    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-label", "POV B", "-nick", "bob"]
+    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-nick", "bob"]
     depends_on:
       relay:
         condition: service_healthy

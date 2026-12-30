@@ -1,0 +1,92 @@
+# Reuses npm packages and crates that an earlier job on the same node already
+# downloaded, from the CephFS volume the self-hosted runners mount at
+# /mnt/ci-cache (go-shared-cache has the volume's story, and why each node has
+# its own subdirectory). Where that is not mounted, which includes a
+# `container:` job that does not mount it itself, this does nothing.
+#
+# npm: npm_config_cache points at the shared cache. npm checks every package
+# it reads there against the lockfile's integrity hash, fetches what is missing
+# or damaged, and writes entries whole, so concurrent jobs can share it.
+#
+#   Run this AFTER setup-node, and leave setup-node's `cache: npm` off on these
+#   runners. It would restore its own copy from GitHub on every job, and if it
+#   resolved npm's cache directory after this action it would upload the whole
+#   shared cache there.
+#
+# Crates: the store holds only .crate archives, by checksum. crates.py copies
+# the ones the given lockfiles name into the job's own CARGO_HOME, in RAM, and
+# checks each against the lockfile first. Two simpler ways were rejected:
+#
+#   * Pointing registry/cache at the volume. Cargo checks an archive when it
+#     downloads it, not when it finds it in its cache, so any pull request's
+#     job could plant code in what a later job, a release build included,
+#     compiles. Cargo also writes archives in place, under a lock that lives in
+#     each job's own CARGO_HOME, so a job could read another's half-written one.
+#   * The whole registry on the volume. The unpacked sources are not checked
+#     either, and filling it with tens of thousands of small files took two
+#     minutes, against 13 s into RAM.
+#
+#   The crates.io index is not shared, for the first reason: about 39 MB per
+#   job that resolves gawk-broadcast-desktop still comes from the internet.
+#
+# Measured on the runners, 2026-12-29, warm against no cache: 735 crates (three
+# lockfiles) 0.8 s and 0 MB, was 138 MB; gawk-app's `npm ci` 0 MB, was 45 MB,
+# in the time it takes from a warm cache in RAM.
+#
+# The trim: at most once a day per node, in the background, files not written
+# for TRIM_DAYS go. crates.py refreshes an archive's mtime when it uses it, so
+# only unused ones go. npm does not, so a package in use is downloaded again
+# once per TRIM_DAYS.
+name: Shared download cache
+description: Reuse npm packages and crates from the runners' CephFS cache when mounted; a no-op elsewhere.
+
+inputs:
+  npm:
+    description: "`true` points npm's cache at the shared one."
+    required: false
+    default: "false"
+  cargo-locks:
+    description: Cargo.lock files, space separated, whose crates to put in Cargo's download cache.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NPM: ${{ inputs.npm }}
+        CARGO_LOCKS: ${{ inputs.cargo-locks }}
+      run: |
+        set -euo pipefail
+        root=/mnt/ci-cache
+        if ! mountpoint -q "$root"; then
+          echo "No shared cache mounted at $root: this job downloads its own packages."
+          exit 0
+        fi
+        # As in go-shared-cache: a new subvolume belongs to root.
+        if [ ! -w "$root" ]; then
+          sudo chown "$(id -u):$(id -g)" "$root"
+        fi
+        dir="$root/downloads"
+        mkdir -p "$dir/npm" "$dir/crates"
+        if [ "$NPM" = true ]; then
+          echo "npm_config_cache=$dir/npm" >> "$GITHUB_ENV"
+          echo "Shared npm cache: $dir/npm"
+        fi
+        if [ -n "$CARGO_LOCKS" ]; then
+          # Word splitting is the list's separator.
+          # shellcheck disable=SC2086
+          python3 "$GITHUB_ACTION_PATH/crates.py" "$dir/crates" $CARGO_LOCKS
+        fi
+        if [ -f "$dir/trim.log" ]; then
+          echo "  last trim: $(tail -n 1 "$dir/trim.log")"
+        fi
+
+        TRIM_DAYS=14
+        if [ -n "$(find "$dir/trim.stamp" -mmin -1440 2>/dev/null)" ] || ! command -v flock >/dev/null; then
+          exit 0
+        fi
+        setsid nohup flock -n "$dir/trim.lock" \
+          "$GITHUB_ACTION_PATH/trim.sh" "$dir" "$TRIM_DAYS" >/dev/null 2>&1 </dev/null &
+        echo "  trim due: files older than ${TRIM_DAYS} days go in the background (downloads/trim.log)"

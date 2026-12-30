@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError, askQuery, deleteAnnotation, probeResolve, resolveCode, resolveRoom, runQuery } from './client.ts';
+import { ApiError, askQuery, deleteAnnotation, probeResolve, resolveCode, runQuery } from './client.ts';
 
 // The read-API client's write and lookup paths: what each request carries,
 // and how a failure reaches the page. The views' tests exercise the reads.
@@ -91,19 +91,9 @@ describe('resolve', () => {
     for (const status of [404, 501]) {
       stub(() => new Response('', { status }));
       await expect(resolveCode('X')).resolves.toBeNull();
-      await expect(resolveRoom('x')).resolves.toBeNull();
     }
     stub(() => new Response('', { status: 500 }));
     expect((await rejection(resolveCode('X'))).message).toBe('HTTP 500');
-    expect((await rejection(resolveRoom('x'))).status).toBe(500);
-  });
-
-  it('resolves a room code, and ignores a backend that answers with a broadcast key', async () => {
-    const { call } = stub(() => json({ roomKey: 'r1' }));
-    await expect(resolveRoom('lounge')).resolves.toBe('r1');
-    expect(JSON.parse(String(call()[1].body))).toEqual({ room: 'lounge' });
-    stub(() => json({ broadcastKey: 'k1' }));
-    await expect(resolveRoom('lounge')).resolves.toBeNull();
   });
 
   it('probes with an empty code: only a 400 means the lookup exists', async () => {

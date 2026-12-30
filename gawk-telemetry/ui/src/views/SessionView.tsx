@@ -90,8 +90,8 @@ export function SessionView({ sessionId }: Props) {
     // per-tick: they are analyses of the whole session, and re-running them
     // every five seconds would spend I/O to redraw the same sentence.
     fetchDiagnose(sessionId, ac.signal).then(setReport).catch(() => setReport(null));
-    fetchCompare(sessionId, undefined, ac.signal).then(setCompare).catch(() => setCompare(null));
-    fetchDips(sessionId, undefined, ac.signal).then(setDips).catch(() => setDips(null));
+    fetchCompare(sessionId, ac.signal).then(setCompare).catch(() => setCompare(null));
+    fetchDips(sessionId, ac.signal).then(setDips).catch(() => setDips(null));
     return () => ac.abort();
   }, [sessionId, load]);
 

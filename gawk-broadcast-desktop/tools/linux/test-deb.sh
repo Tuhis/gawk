@@ -1,8 +1,8 @@
 #!/bin/bash
 # The .deb's install test (R61, docs/63 DB2): run as root in a FRESH
-# container of a supported release (ubuntu:24.04, debian:trixie), never in the
-# build container, whose -dev packages would satisfy any Depends the package
-# forgot.
+# container of a supported release (ubuntu:24.04, ubuntu:26.04,
+# debian:trixie), never in the build container, whose -dev packages would
+# satisfy any Depends the package forgot.
 #
 #   test-deb.sh <package .deb>
 #
@@ -76,7 +76,11 @@ echo "=== runtime GStreamer elements"
 # dependency, so ask the registry through the plugin files instead.
 # pipewiresrc; videoconvertscale/videorate/appsink/audioconvert; pulsesrc;
 # h264parse, vah264enc/vapostproc, nvh264enc/cudaupload.
-plugins=$(dpkg -L gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad)
+# Ubuntu 26.04 moved some of -bad, the VA plugin among them, into
+# gstreamer1.0-plugins-extra, which its -bad depends on. The other releases
+# have no such package.
+extra=$(dpkg-query -W -f '${Package}' gstreamer1.0-plugins-extra 2>/dev/null || true)
+plugins=$(dpkg -L gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad $extra)
 for lib in libgstpipewire.so libgstvideoconvertscale.so libgstvideorate.so libgstapp.so \
            libgstaudioconvert.so libgstpulseaudio.so libgstvideoparsersbad.so libgstva.so \
            libgstnvcodec.so; do

@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.26.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.25.1...gawk-broadcast-desktop/v2.26.0) (2026-12-30)
+
+
+### Features
+
+* **desktop:** add bitrate smoothing and quality limit settings to the Linux app ([#1177](https://github.com/Tuhis/gawk/issues/1177)) ([c9f7f50](https://github.com/Tuhis/gawk/commit/c9f7f50e99eb4bb74ad8d28e582ab5e5b771df21))
+
+
+### Bug Fixes
+
+* **desktop:** keep the audio check's 8-second limit when PipeWire never connects ([#1175](https://github.com/Tuhis/gawk/issues/1175)) ([b6dce80](https://github.com/Tuhis/gawk/commit/b6dce808f9b9cfbe440a891d7982834eb7cfbaa0))
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+
+## [2.25.1](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.25.0...gawk-broadcast-desktop/v2.25.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **desktop:** don't join old sound to new when audio capture restarts ([#1154](https://github.com/Tuhis/gawk/issues/1154)) ([aa5bab8](https://github.com/Tuhis/gawk/commit/aa5bab8c1297932c5df3b0ea65a6e109f528308d))
+
 ## [2.25.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.24.1...gawk-broadcast-desktop/v2.25.0) (2026-12-17)
 
 

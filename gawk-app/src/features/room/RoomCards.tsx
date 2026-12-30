@@ -5,6 +5,7 @@ import { GlassPanel } from '../../ui/GlassPanel';
 import { QrCode } from '../../ui/QrCode';
 import { ObsIcon, ScreenIcon } from '../../ui/Icons';
 import { buildRoomLink } from '../../lib/shareLink';
+import { useSlowConnectHint } from '../../lib/slowConnectHint';
 import type { RoomStatus } from '../../state/roomStore';
 import type { RoomFailureKind, RoomTarget } from '../../transport/room-session';
 import { REMOVED_TITLE, removedBody } from './lobby/lobbyCopy';
@@ -31,13 +32,31 @@ import {
 import type { RoomVisibility } from './roomPrefs';
 import type { ObsStatus } from './useRoomShareActions';
 
-// One card in the middle of the stage, clear of the panel.
-function RoomCard({ sideOpen, title, body, actions }: { sideOpen: boolean; title: string; body: string; actions?: ReactNode }) {
+// One card in the middle of the stage, clear of the panel. `idle`: a quiet
+// stage's card (nobody streaming, invite people), which steps aside for a
+// phone's bottom sheet (room.module.css). Every other card is never idle
+// and stays above the sheet.
+function RoomCard({
+  sideOpen,
+  title,
+  body,
+  hint,
+  actions,
+  idle = false,
+}: {
+  sideOpen: boolean;
+  title: string;
+  body: string;
+  hint?: string | null;
+  actions?: ReactNode;
+  idle?: boolean;
+}) {
   return (
-    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'}>
+    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'} data-idle={idle ? 'true' : undefined}>
       <GlassPanel className={styles.card}>
         <h2 className={styles.cardTitle}>{title}</h2>
         <p className={styles.cardText}>{body}</p>
+        {hint && <p className={styles.cardText}>{hint}</p>}
         {actions && <div className={styles.cardActions}>{actions}</div>}
       </GlassPanel>
     </div>
@@ -64,7 +83,7 @@ function InviteCard({
   inviteAskLine: string | null;
 }) {
   return (
-    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'}>
+    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'} data-idle="true">
       <GlassPanel className={styles.card} data-testid="invite-card">
         <h2 className={styles.cardTitle}>{INVITE_CARD.title}</h2>
         <p className={styles.inviteLink} data-testid="invite-link">
@@ -194,12 +213,14 @@ export function RoomCards({
   narrow,
   inviteAskLine,
 }: RoomCardsProps) {
+  const joining = (status === 'idle' || status === 'connecting') && ready;
+  const slowHint = useSlowConnectHint(joining, status === 'error');
   // A call that never started has its own words (docs/95 §5.4); one that
   // started and then failed is a room like any other.
   const failureCard = (kind: RoomFailureKind) =>
     target.kind === 'call' && !everJoined ? callErrorCard(kind, target.publishSecret !== undefined) : errorCard(kind);
-  const card = (title: string, body: string, actions?: ReactNode) => (
-    <RoomCard sideOpen={sideOpen} title={title} body={body} actions={actions} />
+  const card = (title: string, body: string, actions?: ReactNode, idle = false) => (
+    <RoomCard sideOpen={sideOpen} title={title} body={body} hint={slowHint} actions={actions} idle={idle} />
   );
   // The gated-out state takes the empty stage's card; with tiles (or under
   // None, where a card already owns the middle) it is a pill instead, so it
@@ -218,11 +239,16 @@ export function RoomCards({
 
   return (
     <>
-      {(status === 'idle' || status === 'connecting') && ready && (
+      {joining && (
         <div className={styles.center}>
           <GlassPanel className={styles.card}>
             <div className={styles.spinner} aria-hidden="true" />
             <p className={styles.cardText}>{target.kind === 'mint' ? 'Creating the room…' : target.kind === 'call' ? CALL_STARTING : 'Joining the room…'}</p>
+            {slowHint && (
+              <p className={styles.cardText} role="status">
+                {slowHint}
+              </p>
+            )}
           </GlassPanel>
         </div>
       )}
@@ -309,6 +335,7 @@ export function RoomCards({
               )}
             </>
           ) : undefined,
+          true,
         )}
       {aloneInCall && !ownRemoved && visibility !== 'none' && attachmentCount === 0 && !gatedOut && (
         <InviteCard

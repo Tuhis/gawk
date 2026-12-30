@@ -212,7 +212,6 @@ export function BroadcasterScreen({
             resumeTokenHex: resumeTokenRef.current,
             attachEpoch: session.attachEpoch,
             preview: sourceStream,
-            controls: null,
             onDetach: () => room.setOwnDetached(true),
           }
         : null;
@@ -332,6 +331,7 @@ export function BroadcasterScreen({
           status={status}
           errorWhileLive={session.errorWhileLive}
           error={session.error}
+          slowHint={session.slowHint}
           beginStart={beginStart}
           capture={capture}
           touch={touch}

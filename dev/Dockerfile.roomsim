@@ -1,0 +1,25 @@
+# gawk-roomsim: the synthetic room participant the R100 reports lane runs
+# (dev/compose.reports.yml, docs/103 RB9). It speaks the wire a browser
+# participant speaks — joins a room, prints every RoomState and RoomEvent as
+# JSON — and sends a viewer's report, in a room or from a /subscribe session,
+# without a browser. Each run is its own container and so its own address,
+# which is what makes two reporters two reporters.
+#
+# Pure Go in gawk-server, like gawk-pubsim (dev/Dockerfile.pubsim, whose
+# notes on the layer order apply here too):
+#
+#   docker build -f dev/Dockerfile.roomsim -t gawk-roomsim:dev gawk-server
+#
+# Test tooling: it lives under dev/ so it rides along in no deployed image.
+
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY third_party/quic-go/go.mod third_party/quic-go/go.sum ./third_party/quic-go/
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /out/gawk-roomsim ./cmd/gawk-roomsim
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/gawk-roomsim /gawk-roomsim
+ENTRYPOINT ["/gawk-roomsim"]

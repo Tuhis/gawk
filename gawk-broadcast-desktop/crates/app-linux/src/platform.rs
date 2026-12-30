@@ -300,6 +300,7 @@ impl Platform for Linux {
         }
         ui.set_system_picker(true);
         ui.set_native_menu(false);
+        ui.set_encoder_tuning_shown(true);
         ui.set_share_empty_hint(
             "Your desktop shows its own picker. Choose one window or a whole screen.".into(),
         );
@@ -370,6 +371,10 @@ impl Platform for Linux {
             fps,
             peak_bps: bps,
             encoder_pin: cfg.encoder.clone(),
+            tuning: gawk_encode::gst_policy::VaTuning {
+                cpb_ms: cfg.encoder_cpb_ms,
+                min_qp: cfg.encoder_min_qp,
+            },
             last_good_encoder: cfg.last_good_encoder.clone(),
             audio,
         };
@@ -491,9 +496,6 @@ impl Platform for Linux {
         } else if let Some(a) = apps {
             self.apply_apps(ui, a);
         }
-        // docs/64 D12 (revising docs/58 §6): Change works while live too —
-        // the pick restarts the broadcast on the same code.
-        ui.set_share_picker_available(true);
     }
 
     fn preview(&mut self, _ui: &MainWindow, wanted: bool) -> PreviewFrame {
@@ -744,7 +746,6 @@ mod tests {
             ui.get_share_mode_label(),
             "Everything you hear on this computer"
         );
-        assert!(ui.get_share_picker_available());
 
         let prepared = p.prepare_start(&ui, &cfg()).ok().unwrap();
         assert_eq!(prepared.capture_mode, "screen");
@@ -926,7 +927,6 @@ mod tests {
             )))
             .unwrap();
         p.tick(&ui, Some(&Live));
-        assert!(ui.get_share_picker_available(), "Change works while live");
         assert_eq!(p.picked.as_ref().map(|g| g.node_id), Some(42));
         assert!(p.take_restart_request(), "the shell is asked to switch");
         assert!(!p.take_restart_request(), "once");

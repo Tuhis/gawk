@@ -411,18 +411,12 @@ func TestAdminPopsListsTheLinkOnItsHomePod(t *testing.T) {
 	}
 }
 
-// Records home sends reach the PoP's OnRecord handlers, and the PoP's reach
-// home's OnLinkRecord handlers: the extension points Wave 3 builds on.
+// Records home sends reach the PoP's OnRecord handlers, and the PoP's are
+// handled at home: a reserve becomes a reservation.
 func TestLinkRecordsReachTheirHandlers(t *testing.T) {
 	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	wants := make(chan string, 1)
-	pop.Client.OnRecord(poplink.TWant, func(rec any) { wants <- rec.(*poplink.Want).ID })
-	reserves := make(chan []string, 1)
-	f.Pods[0].Manager.OnLinkRecord(poplink.TReserve, func(p string, rec any) {
-		if p == popName {
-			reserves <- rec.(*poplink.Reserve).IDs
-		}
-	})
+	pop.Client.OnRecord(poplink.TWant, func(rec poplink.Record) { wants <- rec.(*poplink.Want).ID })
 	pairLinked(t, f, pop)
 	if err := f.Pods[0].Manager.SendToLink(popName, poplink.Want{ID: "ABC234"}); err != nil {
 		t.Fatal(err)
@@ -430,20 +424,18 @@ func TestLinkRecordsReachTheirHandlers(t *testing.T) {
 	if err := pop.Client.Send(poplink.Reserve{IDs: []string{"XYZ789"}}); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		select {
-		case id := <-wants:
-			if id != "ABC234" {
-				t.Errorf("want = %q", id)
-			}
-		case ids := <-reserves:
-			if len(ids) != 1 || ids[0] != "XYZ789" {
-				t.Errorf("reserve = %v", ids)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("a record never reached its handler")
+	select {
+	case id := <-wants:
+		if id != "ABC234" {
+			t.Errorf("want = %q", id)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the want never reached its handler")
 	}
+	popsrvtest.WaitFor(t, "the reserve handled at home", func() bool {
+		owner, ok := f.Pods[0].Manager.ReservedFor("XYZ789")
+		return ok && owner == popName
+	})
 }
 
 // /pop/addr records the dial's address in status.link.publicAddrs; a v6

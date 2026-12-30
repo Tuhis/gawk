@@ -145,6 +145,12 @@ type SanitizedConfig struct {
 	// setness below answers "can a sampler read keyframes here?".
 	ScreeningNotice bool `json:"screeningNotice"`
 
+	// Reports (R100).
+	Reports           bool   `json:"reports"`
+	TermsURL          string `json:"termsUrl"`
+	ReportRateSession int    `json:"reportRateSession"`
+	ReportRateIP      int    `json:"reportRateIp"`
+
 	// Secret-bearing fields. Every one of these renders as a placeholder and
 	// NEVER as its value; a sentinel test proves it. EventBusCredsFile is a
 	// path, but shown only as set/unset.
@@ -262,6 +268,11 @@ func (c Config) Sanitized() SanitizedConfig {
 
 		ScreeningNotice: c.ScreeningNotice,
 
+		Reports:           c.Reports,
+		TermsURL:          c.TermsURL,
+		ReportRateSession: c.ReportRateSession,
+		ReportRateIP:      c.ReportRateIP,
+
 		PublishSecret:     setness(c.PublishSecret != ""),
 		InternalPSK:       setness(c.InternalPSK != ""),
 		StatsKey:          setness(len(c.StatsKey) > 0),
@@ -346,7 +357,3 @@ func cidrStrings(nets []*net.IPNet) []string {
 	}
 	return out
 }
-
-// Compile-time check that LogLevel is an slog.Level, whose String method
-// Sanitized renders.
-var _ slog.Level = Config{}.LogLevel

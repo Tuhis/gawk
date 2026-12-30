@@ -254,8 +254,6 @@ export class AudioSink {
   private deliveredTotalMs = 0;
   private volume = 1;
   private muted = false;
-  private lastPlayheadUs: number | null = null;
-  private lastContextTime: number | null = null;
   // The sink's own clock (injectable for tests), shared with the buffer.
   private now: () => number;
   // Local ms of the last playhead report; the stall watchdog measures against
@@ -499,8 +497,6 @@ export class AudioSink {
       if (msg.type !== 'playhead') return;
       // A live report means the worklet is draining: the stall watchdog resets.
       this.lastPlayheadAtMs = this.now();
-      this.lastPlayheadUs = msg.playheadUs;
-      this.lastContextTime = msg.contextTime;
       // The report was generated a message-hop ago, so anything delivered since
       // is in the worklet's queue but not in its figure. Both counters are
       // cumulative and neither resets, so the difference is exactly the
@@ -640,10 +636,6 @@ export class AudioSink {
     }
   }
 
-  get contextState(): AudioContextState | null {
-    return this.ctx?.state ?? null;
-  }
-
   // True when the browser is holding playback for a gesture.
   get needsGesture(): boolean {
     return this.isGestureBlocked();
@@ -667,9 +659,6 @@ export class AudioSink {
   getStats() {
     return {
       ...this.buffer.getStats(),
-      contextState: this.contextState,
-      playheadUs: this.lastPlayheadUs,
-      contextTime: this.lastContextTime,
       outputLatencyMs: this.ctx === null ? null : this.outputLatencyMs(),
       contextSampleRate: this.contextSampleRate,
     };

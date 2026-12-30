@@ -104,14 +104,6 @@ export class RoomAudioMixer {
     if (this.master) this.master.gain.value = muted ? 0 : this.volume;
   }
 
-  get masterVolume(): number {
-    return this.volume;
-  }
-
-  get masterMuted(): boolean {
-    return this.muted;
-  }
-
   // The shared context is gesture-gated once, for every tile: the room's
   // single "Tap for sound" resumes it here.
   get needsGesture(): boolean {

@@ -9,11 +9,10 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
-	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 )
 
 // The home side of R74's reservations and uplink demand (docs/76 §6.4-6.5,
-// PP8), as one subsystem on the Manager:
+// PP8):
 //
 //   - reserve / release records from a PoP become reservations
 //     (Reservations: gawk/pop Leases in cluster mode, a map single-pod),
@@ -22,21 +21,10 @@ import (
 //   - Want, on the link-home pod, forwards want{X} on the link — one per
 //     broadcast however many pods ask — and hands back the PoP's refuse
 //     record, if one arrives within the demand timeout. transport calls it
-//     from /internal/pop and from its own subscribe miss (transport's
-//     PopDemandHome).
+//     from /internal/pop and from its own subscribe miss.
 
-// UplinkOptions wires the uplink subsystem.
-type UplinkOptions struct {
-	// Reservations is the home's reservation set (serve's Wired.Reservations).
-	Reservations Reservations
-	// DemandTimeout is -pop-demand-timeout: how long a want waits for the
-	// PoP's answer (default 5 s).
-	DemandTimeout time.Duration
-}
-
-// Uplink is the home's reservation and demand subsystem. It implements
-// transport.PopDemandHome.
-type Uplink struct {
+// uplink is the home's reservation and demand subsystem.
+type uplink struct {
 	m       *Manager
 	res     Reservations
 	timeout time.Duration
@@ -48,8 +36,6 @@ type Uplink struct {
 	work map[string][]func()
 }
 
-var _ transport.PopDemandHome = (*Uplink)(nil)
-
 // pendingWant is one forwarded want and the pods waiting on its answer.
 type pendingWant struct {
 	sent   time.Time
@@ -57,40 +43,20 @@ type pendingWant struct {
 	reason string
 }
 
-// StartUplink installs the subsystem on the manager's link records.
-func (m *Manager) StartUplink(o UplinkOptions) *Uplink {
-	if o.DemandTimeout <= 0 {
-		o.DemandTimeout = 5 * time.Second
-	}
-	u := &Uplink{m: m, res: o.Reservations, timeout: o.DemandTimeout, waits: map[string]*pendingWant{}, work: map[string][]func(){}}
-	m.OnLinkRecord(poplink.TReserve, func(pop string, rec any) {
-		if r, ok := rec.(*poplink.Reserve); ok {
-			u.inOrder(pop, func() { u.reserve(pop, r.IDs) })
-		}
-	})
-	m.OnLinkRecord(poplink.TRelease, func(pop string, rec any) {
-		if r, ok := rec.(*poplink.Release); ok {
-			u.inOrder(pop, func() { u.release(pop, r.IDs) })
-		}
-	})
-	m.OnLinkRecord(poplink.THeld, func(pop string, rec any) {
-		if r, ok := rec.(*poplink.Held); ok {
-			u.inOrder(pop, func() { u.held(pop, r.IDs) })
-		}
-	})
-	m.OnLinkRecord(poplink.TRefuse, func(pop string, rec any) {
-		if r, ok := rec.(*poplink.Refuse); ok {
-			u.refused(pop, r.ID, r.Reason)
-		}
-	})
-	return u
+func newUplink(m *Manager) *uplink {
+	return &uplink{m: m, res: m.opts.Reservations, timeout: m.opts.DemandTimeout,
+		waits: map[string]*pendingWant{}, work: map[string][]func(){}}
 }
+
+func (u *uplink) onReserve(pop string, ids []string) { u.inOrder(pop, func() { u.reserve(pop, ids) }) }
+func (u *uplink) onRelease(pop string, ids []string) { u.inOrder(pop, func() { u.release(pop, ids) }) }
+func (u *uplink) onHeld(pop string, ids []string)    { u.inOrder(pop, func() { u.held(pop, ids) }) }
 
 // inOrder runs one PoP's reservation records one at a time, in the order
 // they arrived, off the link's reader (a reservation is an API call). A
 // release that overtook the reserve before it left the reservation made
 // after its own release, and held for good.
-func (u *Uplink) inOrder(pop string, fn func()) {
+func (u *uplink) inOrder(pop string, fn func()) {
 	u.mu.Lock()
 	queue, running := u.work[pop]
 	u.work[pop] = append(queue, fn)
@@ -117,7 +83,7 @@ func (u *Uplink) inOrder(pop string, fn func()) {
 
 // held applies a held record: every reservation home has for the PoP that
 // the PoP did not list is released.
-func (u *Uplink) held(pop string, ids []string) {
+func (u *uplink) held(pop string, ids []string) {
 	if u.res == nil {
 		return
 	}
@@ -135,7 +101,7 @@ func (u *Uplink) held(pop string, ids []string) {
 }
 
 // reserve answers a reserve record, one reserved record per ID.
-func (u *Uplink) reserve(pop string, ids []string) {
+func (u *uplink) reserve(pop string, ids []string) {
 	for _, id := range ids {
 		result := u.reserveOne(pop, id)
 		if err := u.m.SendToLink(pop, poplink.Reserved{ID: id, Result: result}); err != nil {
@@ -144,7 +110,7 @@ func (u *Uplink) reserve(pop string, ids []string) {
 	}
 }
 
-func (u *Uplink) reserveOne(pop, id string) string {
+func (u *uplink) reserveOne(pop, id string) string {
 	if u.res == nil {
 		return poplink.ReservedConflict
 	}
@@ -178,7 +144,7 @@ func (u *Uplink) reserveOne(pop, id string) string {
 	return result
 }
 
-func (u *Uplink) release(pop string, ids []string) {
+func (u *uplink) release(pop string, ids []string) {
 	if u.res == nil {
 		return
 	}
@@ -191,32 +157,31 @@ func (u *Uplink) release(pop string, ids []string) {
 	}
 }
 
-func (u *Uplink) key(id string) string {
+func (u *uplink) key(id string) string {
 	if u.m.opts.Registry == nil {
 		return ""
 	}
 	return u.m.opts.Registry.ObfuscateID(id)
 }
 
-// LinkHolder implements transport.PopDemandHome.
-func (u *Uplink) LinkHolder(pop string) (string, int64, bool) { return u.m.LinkHolder(pop) }
-
-// HoldsLink implements transport.PopDemandHome.
-func (u *Uplink) HoldsLink(pop string) (int64, bool) { return u.m.HoldsLink(pop) }
-
-// ReservedFor implements transport.PopDemandHome.
-func (u *Uplink) ReservedFor(id string) (string, bool) {
-	if u.res == nil {
+// ReservedFor implements transport.PopHome.
+func (m *Manager) ReservedFor(id string) (string, bool) {
+	if m.opts.Reservations == nil {
 		return "", false
 	}
-	return u.res.Owner(id)
+	return m.opts.Reservations.Owner(id)
 }
 
-// Want implements transport.PopDemandHome: forward want{id} on pop's link
-// (once per demand timeout, whoever asks) and wait for the PoP's refusal.
-func (u *Uplink) Want(ctx context.Context, pop, id string) (string, error) {
+// Want implements transport.PopHome.
+func (m *Manager) Want(ctx context.Context, pop, id string) (string, error) {
+	return m.uplink.want(ctx, pop, id)
+}
+
+// want forwards want{id} on pop's link (once per demand timeout, whoever
+// asks) and waits for the PoP's refusal.
+func (u *uplink) want(ctx context.Context, pop, id string) (string, error) {
 	if u.m.local(pop) == nil {
-		return "", transport.ErrPopNotHolder
+		return "", ErrNotHolder
 	}
 	key := pop + "/" + id
 	u.mu.Lock()
@@ -246,7 +211,7 @@ func (u *Uplink) Want(ctx context.Context, pop, id string) (string, error) {
 	return "", nil
 }
 
-func (u *Uplink) drop(key string, w *pendingWant) {
+func (u *uplink) drop(key string, w *pendingWant) {
 	u.mu.Lock()
 	if u.waits[key] == w {
 		delete(u.waits, key)
@@ -255,7 +220,7 @@ func (u *Uplink) drop(key string, w *pendingWant) {
 }
 
 // refused hands a refuse record to every pod waiting on that want.
-func (u *Uplink) refused(pop, id, reason string) {
+func (u *uplink) refused(pop, id, reason string) {
 	key := pop + "/" + id
 	u.mu.Lock()
 	w := u.waits[key]

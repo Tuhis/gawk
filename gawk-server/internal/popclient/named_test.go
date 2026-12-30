@@ -37,7 +37,7 @@ type sent struct {
 	recs []any
 }
 
-func (s *sent) send(rec any) error {
+func (s *sent) send(rec poplink.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recs = append(s.recs, rec)

@@ -19,15 +19,18 @@ import {
   ROOM_COMMAND_CLAIM_SHARE,
   ROOM_COMMAND_DECLINE,
   ROOM_COMMAND_REMOVE,
+  ROOM_COMMAND_REPORT,
   ROOM_COMMAND_SET_ASK_TO_JOIN,
   ROOM_COMMAND_SHARE_HANDOFF,
   ROOM_EVENT_COMMAND_REJECTED,
+  type ReportTarget,
   type TelemetryHelloMessage,
 } from '../../transport/wire';
 import { voicePlaybackSupported } from './voice/voicePlayback';
 import { roomCamerasSupported } from './camera/cameraSupport';
 import { selectCertHashList, useTransportStore } from '../../state/transportStore';
 import { useRoomStore } from '../../state/roomStore';
+import { bytesToHex } from '../../transport/connection';
 import { log } from '../../lib/logger';
 import { DRAINING_NOTE, RECONNECTING_NOTE } from './roomCopy';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
@@ -39,6 +42,21 @@ import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '..
 function leaveLocalRelayAfter(kind: string): void {
   if (kind === 'full' || kind === 'forbidden') return;
   if (useTransportStore.getState().resolvedSource === 'pop') leaveUnreachableLocalRelay();
+}
+
+// The target as dialed now. A call's publish secret is the one the store
+// holds for the server being dialed, never the one the target was built with:
+// the server may have changed since, and a PoP has none (docs/76 §8).
+function targetToDial(target: RoomTarget): RoomTarget {
+  if (target.kind !== 'call') return target;
+  const publishSecret = useTransportStore.getState().publishSecret;
+  const { kind, createSecret, ask } = target;
+  return {
+    kind,
+    ...(publishSecret !== '' ? { publishSecret } : {}),
+    ...(createSecret ? { createSecret } : {}),
+    ...(ask ? { ask } : {}),
+  };
 }
 
 export interface RoomCommands {
@@ -63,7 +81,14 @@ export interface RoomCommands {
   // R97 (docs/100 D18, D23): the desktop share.
   shareHandoff: () => boolean;
   claimShare: (claimKey: Uint8Array) => boolean;
+  // R100 (docs/103 D4): a report; true once the relay acked it, false when
+  // it was refused, could not be sent, or no ack came in REPORT_ACK_TIMEOUT_MS.
+  report: (category: number, target: ReportTarget, note: string) => Promise<boolean>;
 }
+
+// R100 (docs/103 §5.4): how long a report waits for its ack before the sheet
+// says it couldn't be sent.
+export const REPORT_ACK_TIMEOUT_MS = 10_000;
 
 // R97: where the room session hands the admission and desktop-share code its
 // answers. Read through a ref, as RoomVoiceEvents is.
@@ -170,12 +195,22 @@ export function useRoomSession({
   telemetryEventsRef.current = telemetryEvents;
   const askEventsRef = useRef(askEvents);
   askEventsRef.current = askEvents;
+  // R100: reports waiting for their ack, by the report ID they were sent
+  // with. A rejection carries no ID, so it answers every one waiting.
+  const reportsRef = useRef(new Map<number, (acked: boolean) => void>());
+  const nextReportRef = useRef(1);
 
   // A stable identity for the target so a re-created object with the same
   // content does not re-dial.
   const targetKey = target === null ? '' : JSON.stringify(target);
   const targetRef = useRef(target);
   targetRef.current = target;
+
+  // The room a mint or call target became, by that target's key. RoomSession
+  // turns its own mint into a join, but a re-dial (a server change) is a new
+  // session: it must join the room that exists, as its creator, not present
+  // the mint's credentials again and start a second room.
+  const mintedRef = useRef<{ key: string; code: string; grant: RoomSessionGrant | null } | null>(null);
 
   // The grant is the same kind of thing: content identity, and a CHANGE is a
   // deliberate re-dial (a server change already is one). It has to be — the
@@ -188,6 +223,7 @@ export function useRoomSession({
     store.reset();
     const t = targetRef.current;
     if (t === null) return;
+    const minted = mintedRef.current?.key === targetKey ? mintedRef.current : null;
     store.setStatus('connecting');
     // Dial a macrotask later: StrictMode's development mount → cleanup →
     // mount would otherwise reach the relay twice, and a room mint that
@@ -198,10 +234,10 @@ export function useRoomSession({
         {
           serverUrl,
           certHashHex,
-          target: t,
+          target: minted ? { kind: 'join', code: minted.code } : targetToDial(t),
           nickname: nicknameRef.current,
           clientKind: clientKindRef.current,
-          grant: grantRef.current,
+          grant: minted?.grant ?? grantRef.current,
           // R74 (docs/76 item 43.7): lr=1 while this tab would follow an offer.
           followOffers: willFollowOffers(),
           // R79 (docs/80 §11.1 C2): ask for the voice roster where this
@@ -218,8 +254,35 @@ export function useRoomSession({
         {
           onConnected: () => useRoomStore.getState().noteConnected(),
           onLocalRelay: (ev) => noteLocalRelay(ev, 'room'),
-          onState: (state) => useRoomStore.getState().replaceState(state),
+          onState: (state) => {
+            if (t.kind !== 'join') {
+              // The token arrives only in the mint's own snapshot; a later
+              // one keeps what that one gave.
+              const known = mintedRef.current?.key === targetKey ? mintedRef.current.grant : null;
+              mintedRef.current = {
+                key: targetKey,
+                code: state.code,
+                grant:
+                  state.creatorToken.length > 0
+                    ? { kind: 'creator', tokenHex: bytesToHex(state.creatorToken) }
+                    : known,
+              };
+            }
+            useRoomStore.getState().replaceState(state);
+          },
+          onRelayIdentity: (identity) => useRoomStore.getState().setRelayIdentity(identity),
+          onReportAck: (reportId) => {
+            const done = reportsRef.current.get(reportId);
+            reportsRef.current.delete(reportId);
+            done?.(true);
+          },
           onEvent: (ev) => {
+            if (ev.kind === ROOM_EVENT_COMMAND_REJECTED && ev.command === ROOM_COMMAND_REPORT) {
+              const waiting = [...reportsRef.current.values()];
+              reportsRef.current.clear();
+              for (const done of waiting) done(false);
+              return;
+            }
             if (ev.kind === ROOM_EVENT_COMMAND_REJECTED && ev.command === ROOM_COMMAND_VOICE_JOIN) {
               voiceEventsRef.current?.onRejected(ev.reason, ev.message);
               return;
@@ -303,6 +366,30 @@ export function useRoomSession({
   const remove = useCallback((pid: number) => sessionRef.current?.sendRemove(pid) ?? false, []);
   const shareHandoff = useCallback(() => sessionRef.current?.sendShareHandoff() ?? false, []);
   const claimShare = useCallback((key: Uint8Array) => sessionRef.current?.sendClaimShare(key) ?? false, []);
+  const report = useCallback((category: number, target: ReportTarget, note: string): Promise<boolean> => {
+    const id = nextReportRef.current;
+    nextReportRef.current = id >= 0xffff ? 1 : id + 1;
+    return new Promise<boolean>((resolve) => {
+      let sent = false;
+      try {
+        sent = sessionRef.current?.sendReport(id, category, target, note) ?? false;
+      } catch (e) {
+        log.warn('report not sent:', e);
+      }
+      if (!sent) {
+        resolve(false);
+        return;
+      }
+      const timer = setTimeout(() => {
+        reportsRef.current.delete(id);
+        resolve(false);
+      }, REPORT_ACK_TIMEOUT_MS);
+      reportsRef.current.set(id, (acked) => {
+        clearTimeout(timer);
+        resolve(acked);
+      });
+    });
+  }, []);
 
   // One stable object: the room screen's attach effect depends on it.
   return useMemo(
@@ -322,6 +409,7 @@ export function useRoomSession({
       remove,
       shareHandoff,
       claimShare,
+      report,
     }),
     [
       attach,
@@ -339,6 +427,7 @@ export function useRoomSession({
       remove,
       shareHandoff,
       claimShare,
+      report,
     ],
   );
 }

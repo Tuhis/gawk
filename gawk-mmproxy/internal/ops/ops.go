@@ -19,7 +19,6 @@ import (
 
 // Options configure the ops listener.
 type Options struct {
-	Listen        string
 	MurmurPort    uint16
 	RequireRoutes bool
 

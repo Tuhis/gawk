@@ -315,7 +315,7 @@ func TestEdgePrimeInvalidationAcrossReattach(t *testing.T) {
 
 	// A viewer joining now is primed with it.
 	v1 := &edgeConn{}
-	s1, err := h.registry.Subscribe("K7XQ2M", v1)
+	s1, err := h.registry.Subscribe("K7XQ2M", v1, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestEdgePrimeInvalidationAcrossReattach(t *testing.T) {
 	}, "primes invalidated on upstream loss")
 
 	v2 := &edgeConn{}
-	s2, err := h.registry.Subscribe("K7XQ2M", v2)
+	s2, err := h.registry.Subscribe("K7XQ2M", v2, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe (gap viewer): %v", err)
 	}
@@ -368,7 +368,7 @@ func TestEdgePumpRewritesClockMappingAndForwardsVerbatim(t *testing.T) {
 		t.Fatalf("EnsureEdge: %v", err)
 	}
 	v := &edgeConn{}
-	sub, err := h.registry.Subscribe("K7XQ2M", v)
+	sub, err := h.registry.Subscribe("K7XQ2M", v, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -446,7 +446,7 @@ func TestEdgeReportsViewerCountUpAndForwardsGlobalDown(t *testing.T) {
 		t.Fatalf("EnsureEdge: %v", err)
 	}
 	v := &edgeConn{}
-	sub, err := h.registry.Subscribe("K7XQ2M", v)
+	sub, err := h.registry.Subscribe("K7XQ2M", v, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -474,7 +474,7 @@ func TestEdgeReportsViewerCountUpAndForwardsGlobalDown(t *testing.T) {
 
 	// A second local viewer changes the report on the next tick.
 	v2 := &edgeConn{}
-	sub2, err := h.registry.Subscribe("K7XQ2M", v2)
+	sub2, err := h.registry.Subscribe("K7XQ2M", v2, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -511,7 +511,7 @@ func TestEdgeLeaseDeletionEndsViewers(t *testing.T) {
 		t.Fatalf("EnsureEdge: %v", err)
 	}
 	v := &edgeConn{}
-	if _, err := h.registry.Subscribe("K7XQ2M", v); err != nil {
+	if _, err := h.registry.Subscribe("K7XQ2M", v, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -583,6 +583,16 @@ type fakeLease struct {
 
 func (f *fakeCoordinator) Claim(context.Context, string, bool) (int64, error) { return 0, nil }
 func (f *fakeCoordinator) ReleaseAll(context.Context)                         {}
+func (f *fakeCoordinator) ClaimCamera(context.Context, string, string) (int64, error) {
+	return 0, nil
+}
+func (f *fakeCoordinator) ClaimForPop(context.Context, string, string, bool) (int64, error) {
+	return 0, nil
+}
+func (f *fakeCoordinator) ReleaseGeneration(context.Context, string, int64) (bool, error) {
+	return false, nil
+}
+func (f *fakeCoordinator) Delete(context.Context, string) error { return nil }
 func (f *fakeCoordinator) Resolve(context.Context, string) (cluster.Origin, error) {
 	return cluster.Origin{}, cluster.ErrNotFound
 }
@@ -717,7 +727,7 @@ func TestEdgeHonoursTheOriginsTerminalClose(t *testing.T) {
 			}
 			up1.streams <- bytes.NewReader(buildStreamKeyframe(t, 0, "avc1.42E02A", 900))
 			viewer := &edgeConn{}
-			sub, err := h.registry.Subscribe("K7XQ2M", viewer)
+			sub, err := h.registry.Subscribe("K7XQ2M", viewer, hub.SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}
@@ -789,7 +799,7 @@ func TestEnsureEdgeOnAReservationWaitsForTheHolder(t *testing.T) {
 		t.Fatalf("waiting hub missing after EnsureEdge: %v", err)
 	}
 	v := &edgeConn{}
-	sub, err := h.registry.Subscribe("K7XQ2M", v)
+	sub, err := h.registry.Subscribe("K7XQ2M", v, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe to the waiting hub: %v", err)
 	}
@@ -850,7 +860,7 @@ func TestReservationDeletedWhileWaitingEndsViewers(t *testing.T) {
 		t.Fatalf("EnsureEdge: %v", err)
 	}
 	v := &edgeConn{}
-	if _, err := h.registry.Subscribe("K7XQ2M", v); err != nil {
+	if _, err := h.registry.Subscribe("K7XQ2M", v, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	h.resolver.set(cluster.Origin{}, cluster.ErrNotFound)
@@ -870,7 +880,7 @@ func TestReservationDeletedWhileWaitingEndsViewers(t *testing.T) {
 		t.Fatalf("EnsureEdge: %v", err)
 	}
 	v2 := &edgeConn{}
-	if _, err := h.registry.Subscribe("ABC234", v2); err != nil {
+	if _, err := h.registry.Subscribe("ABC234", v2, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	h.resolver.set(cluster.Origin{}, cluster.ErrNotFound)

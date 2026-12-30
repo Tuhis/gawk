@@ -77,8 +77,6 @@ func (s staticResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.
 // named page once the venue resolves the name, the pinned link while it
 // filters it, with the notice saying why.
 func TestConsoleJoinQRFollowsTheNamedTier(t *testing.T) {
-	prev := linkForConsole.Load()
-	t.Cleanup(func() { linkForConsole.Store(prev) })
 	c := testConsole(t)
 	seedNamed(t, c.r.StateDir)
 	lan := netip.MustParseAddr("192.168.1.20")
@@ -96,8 +94,7 @@ func TestConsoleJoinQRFollowsTheNamedTier(t *testing.T) {
 			n := popclient.NewNamed(link, popclient.NamedOptions{StateDir: c.r.StateDir, LAN: func() netip.Addr { return lan },
 				System: tc.system, Public: tc.public, Log: slog.New(slog.DiscardHandler)})
 			n.CheckDNS(context.Background())
-			var cl consoleLink = popConsoleLink{c: link, n: n}
-			linkForConsole.Store(&cl)
+			c.link = popConsoleLink{c: link, n: n}
 			s := c.State()
 			if s.Header != relayconsole.HeaderWaiting {
 				t.Fatalf("header = %q: an unpaired link must leave it to the console", s.Header)

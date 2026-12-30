@@ -8,7 +8,6 @@
 use crate::relay::{
     BoxFuture, CancelSignal, CarrierStream, KeyframeOutcome, KeyframeWriter, PathCounters,
     PublishDialer, RelaySession, SendDatagramError, ServerStream, SessionClose, StartError,
-    StartPhase,
 };
 use crate::room::{RoomConn, RoomDialer};
 use std::sync::Arc;
@@ -269,11 +268,7 @@ impl<'a> Trust<'a> {
 }
 
 fn connect_err(status: u16, message: String) -> StartError {
-    StartError {
-        phase: StartPhase::Connect,
-        status,
-        message,
-    }
+    StartError { status, message }
 }
 
 /// The shared CONNECT: attempts of at most [`DIAL_ATTEMPT_TIMEOUT`], each
@@ -422,7 +417,6 @@ pub async fn dial_room_pinned(
     let trust = Trust::new(insecure, pins);
     let (endpoint, conn) = connect(url, origin, trust, "room", Congestion::Cubic).await?;
     let stream_err = |e: String| StartError {
-        phase: StartPhase::Connect,
         status: 0,
         message: format!("could not open the room control stream: {e}"),
     };
@@ -499,7 +493,6 @@ pub async fn dial_voice_pinned(
     let trust = Trust::new(insecure, pins);
     let (endpoint, conn) = connect(url, origin, trust, "voice", Congestion::Cubic).await?;
     let stream_err = |e: String| StartError {
-        phase: StartPhase::Connect,
         status: 0,
         message: format!("could not open the voice stream: {e}"),
     };
@@ -817,6 +810,21 @@ impl RelaySession for WtSession {
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(Box::new(WtCarrier { stream }) as Box<dyn CarrierStream>)
+        })
+    }
+
+    fn request_bidi(&self, msg: Vec<u8>, limit: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            let (mut send, recv) = self
+                .conn
+                .open_bi()
+                .await
+                .map_err(|e| e.to_string())?
+                .await
+                .map_err(|e| e.to_string())?;
+            send.write_all(&msg).await.map_err(|e| e.to_string())?;
+            send.finish().await.map_err(|e| e.to_string())?;
+            WtServerStream { stream: recv }.read_to_end(limit).await
         })
     }
 }

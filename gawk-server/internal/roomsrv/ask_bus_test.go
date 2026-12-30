@@ -17,7 +17,7 @@ func TestRemoveLeavesWithAReasonTheContractNames(t *testing.T) {
 	rec := &busRecorder{}
 	f := newFixture(t, func(o *Options) {
 		askOpts(o)
-		o.Ask.Store = &fakeAskStore{}
+		o.Store = &fakeAskStore{}
 		o.OnEvent = rec.hook
 		o.Obfuscate = func(s string) string { return "key-" + s }
 	})

@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/lanaddr"
 	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/relayconsole"
-	"github.com/Tuhis/gawk/gawk-server/internal/serve"
 )
 
 func freeTCPAddr(t *testing.T) string {
@@ -234,8 +234,10 @@ func (l *budgetLink) UplinkCeiling() config.Budget     { return l.ceiling }
 func (l *budgetLink) LowerBudgets(up, down config.Budget) {
 	l.up, l.down, l.calls = up, down, l.calls+1
 }
-func (*budgetLink) DisplayName() string { return "" }
-func (*budgetLink) Usage() consoleUsage { return consoleUsage{} }
+func (*budgetLink) DisplayName() string                 { return "" }
+func (*budgetLink) Usage() consoleUsage                 { return consoleUsage{} }
+func (*budgetLink) WallRow(string) (wall, label string) { return "", "" }
+func (*budgetLink) Health() []adminapi.HealthLine       { return nil }
 
 // usageLink is a linked consoleLink reporting the legs' use.
 type usageLink struct {
@@ -273,8 +275,6 @@ func TestOutsideStateOfAnUplinkBroadcast(t *testing.T) {
 // and each Live row its outside state: Forwarded with its rate, Not
 // requested, or Party-only.
 func TestConsoleShowsTheLinksUse(t *testing.T) {
-	prev := linkForConsole.Load()
-	t.Cleanup(func() { linkForConsole.Store(prev) })
 
 	reg := hub.NewRegistry(slog.New(slog.NewTextHandler(io.Discard, nil)), hub.Options{})
 	var ids []string
@@ -293,11 +293,9 @@ func TestConsoleShowsTheLinksUse(t *testing.T) {
 			ids[1]: {State: relayconsole.OutsidePartyOnly},
 		},
 	}}
-	var cl consoleLink = l
-	linkForConsole.Store(&cl)
 
 	c := testConsole(t)
-	c.wired.Store(&serve.Wired{Registry: reg})
+	c.attach(reg, l)
 	s := c.State()
 	if s.DisplayName != "Assembly 2026" || s.UplinkMbps != 6.1 || s.UplinkStreams != 1 || s.DownlinkStreams != 2 {
 		t.Fatalf("state: name %q up %v Mbps %d streams, down %d streams", s.DisplayName, s.UplinkMbps, s.UplinkStreams, s.DownlinkStreams)
@@ -329,13 +327,10 @@ func TestConsoleShowsTheLinksUse(t *testing.T) {
 // link, which is what the legs' admission reads (popclient budget.go); a
 // refused lower pushes nothing, and a reset pushes the zero (configured).
 func TestConsoleLoweredBudgetsReachTheLink(t *testing.T) {
-	prev := linkForConsole.Load()
-	t.Cleanup(func() { linkForConsole.Store(prev) })
 	l := &budgetLink{ceiling: config.Budget{Mbps: 25, Streams: 3}}
-	var cl consoleLink = l
-	linkForConsole.Store(&cl)
 
 	c := testConsole(t)
+	c.link = l
 	if err := c.LowerDownlink(config.Budget{Mbps: 40, Streams: 2}); err != nil {
 		t.Fatal(err)
 	}
@@ -382,10 +377,6 @@ func TestConsoleLANOverride(t *testing.T) {
 // With no PoP link in this build, pairing says so instead of failing
 // silently.
 func TestConsolePairWithoutALink(t *testing.T) {
-	// An earlier in-process run leaves its named part's link installed;
-	// without clearing it this Pair went through a real link and failed
-	// for a different reason.
-	noLink(t)
 	c := testConsole(t)
 	if err := c.Pair(context.Background(), "gawk-pair:api.gawk.ioio.fi:4433/ABC"); err == nil {
 		t.Fatal("Pair succeeded with no link")

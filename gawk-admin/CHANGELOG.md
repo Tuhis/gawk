@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.16.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.16.0...gawk-admin/v1.16.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **relay:** give a room a new epoch whenever its participant IDs restart ([#1189](https://github.com/Tuhis/gawk/issues/1189)) ([1176322](https://github.com/Tuhis/gawk/commit/1176322a2a794a6814703c7d151af7620171749c))
+
+## [1.16.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.4...gawk-admin/v1.16.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
+## [1.15.4](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.3...gawk-admin/v1.15.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **admin:** drop ended broadcasts and rooms from the event bus live view ([#1151](https://github.com/Tuhis/gawk/issues/1151)) ([fdae9b5](https://github.com/Tuhis/gawk/commit/fdae9b52e6cb8b4e81b85d7c3d62dc2bfdb0abe2))
+
 ## [1.15.3](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.2...gawk-admin/v1.15.3) (2026-12-20)
 
 

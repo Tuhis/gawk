@@ -14,10 +14,6 @@ import (
 // to prove ownership of, and the cap that stands in for "one room per
 // broadcast" (D3).
 
-// DefaultMaxCallsPerIP is -max-calls-per-ip's default. It lives with the
-// flag: Options.Calls.MaxPerIP is taken as given, and 0 there is unlimited.
-const DefaultMaxCallsPerIP = 2
-
 // CallOptions is the registry's half of R91; the zero value is the off-path.
 type CallOptions struct {
 	// Enabled is -room-calls. Calls also need Cameras.Enabled (D2).
@@ -77,9 +73,9 @@ func (r *Registry) MintCall(ctx context.Context, req MintCallRequest) (MintResul
 		cameras: true,
 		ask:     req.Ask,
 		source:  req.Source,
-		// Run again once a cluster reservation returned: two mints from one
+		// Run again once the code is reserved: two mints from one
 		// address may both have passed while the lock was free.
-		admit: func(bool) (*MintResult, error) {
+		admit: func() (*MintResult, error) {
 			if max := r.opts.Calls.MaxPerIP; max > 0 && r.callCountLocked(req.Source) >= max {
 				return nil, ErrMaxCalls
 			}

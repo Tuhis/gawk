@@ -14,13 +14,10 @@ interface Props {
   values?: Array<number | null>;
   width?: number;
   height?: number;
-  /** Scale ceiling; defaults to the tail's own maximum. */
-  max?: number;
-  quiet?: boolean;
   label?: string;
 }
 
-export function Sparkline({ values, width = 96, height = 20, max, quiet, label }: Props) {
+export function Sparkline({ values, width = 96, height = 20, label }: Props) {
   if (!values || !values.some((v) => v !== null)) {
     return (
       <span className={styles.none} style={{ width }} title="No samples in the last two minutes">
@@ -28,7 +25,7 @@ export function Sparkline({ values, width = 96, height = 20, max, quiet, label }
       </span>
     );
   }
-  const top = max ?? Math.max(1, ...values.filter((v): v is number => v !== null));
+  const top = Math.max(1, ...values.filter((v): v is number => v !== null));
   const n = values.length;
   const x = (i: number) => (n === 1 ? width / 2 : (i * width) / (n - 1));
   const y = (v: number) => height - 1 - (Math.max(0, Math.min(top, v)) / top) * (height - 2);
@@ -50,7 +47,7 @@ export function Sparkline({ values, width = 96, height = 20, max, quiet, label }
   });
   return (
     <svg
-      className={`${styles.spark} ${quiet ? styles.quiet : ''}`}
+      className={styles.spark}
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}

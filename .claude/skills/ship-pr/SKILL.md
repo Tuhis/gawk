@@ -52,11 +52,12 @@ Verify them if something behaves unexpectedly, because they can drift:
    ```sh
    gh api --paginate repos/{owner}/{repo}/pulls/<N>/files --jq '.[]
      | select(.filename | test("(package-lock\\.json|Cargo\\.lock|go\\.sum|common-ts\\.lock|THIRD-PARTY-NOTICES[^/]*)$") | not)
-     | .additions + .deletions' | awk '{s+=$1} END {print s+0}'
+     | .additions + .deletions' | jq -s 'add // 0'
    ```
 
    Use the paginated API. `gh pr view --json files` stops at 100 files and
-   undercounts a large PR.
+   undercounts a large PR. Don't use awk fields in this file: when the skill
+   is started with arguments, they replace a dollar sign followed by a digit.
 
    **Large = more than 2000.** Measure again after big fix pushes, because a
    PR can cross the line.
@@ -100,7 +101,7 @@ than 30 minutes, investigate before waiting any longer. Don't just say
 "still waiting".
 
 ```sh
-gh pr checks <N> | awk -F'\t' '$2!="pass" && $2!="skipping"'   # what is not done
+gh pr checks <N> --json name,bucket,link --jq '.[] | select(.bucket != "pass" and .bucket != "skipping")'   # what is not done
 gh run list --branch <branch> --limit 5 --json databaseId,name,status,conclusion,headSha,createdAt
 gh run view <run-id> --json jobs --jq '.jobs[] | {name,databaseId,status}'   # job IDs
 gh run list --status queued --json databaseId,workflowName,createdAt          # other queued runs

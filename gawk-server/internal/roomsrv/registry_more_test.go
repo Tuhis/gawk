@@ -199,7 +199,7 @@ func TestCloseAfterDrainClosesImmediatelyWhenTheOutboxIsFull(t *testing.T) {
 	}
 }
 
-// attachmentsLog records every OnAttachmentsChanged delivery.
+// attachmentsLog records every AttachmentsChanged delivery.
 type attachmentsLog struct {
 	mu    sync.Mutex
 	calls []struct {
@@ -226,7 +226,7 @@ func (l *attachmentsLog) last(t *testing.T, wantCode string, wantIDs ...string) 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.calls) == 0 {
-		t.Fatal("no OnAttachmentsChanged delivery")
+		t.Fatal("no AttachmentsChanged delivery")
 	}
 	got := l.calls[len(l.calls)-1]
 	if got.code != wantCode || strings.Join(got.ids, ",") != strings.Join(wantIDs, ",") {
@@ -240,13 +240,13 @@ func (l *attachmentsLog) count() int {
 	return len(l.calls)
 }
 
-// The cluster seam (RM3): every change to a room's attachment list is
+// The store (RM3): every change to a room's attachment list is
 // handed to the store as the whole current list, in attach order, with
 // the labels — mint, attach, idempotent re-attach, detach and expiry —
 // and a room that has ended hands it nothing (the CR is being deleted).
 func TestNotifyAttachmentsHandsTheStoreTheCurrentList(t *testing.T) {
 	var log attachmentsLog
-	f := newFixture(t, func(o *Options) { o.OnAttachmentsChanged = log.hook })
+	f := newFixture(t, func(o *Options) { storeHooks(o).attachments = log.hook })
 	res := f.mint(t, "ABCDEF")
 	log.last(t, res.Code, "ABCDEF/pc")
 
@@ -330,7 +330,7 @@ func TestUpsertStaticRejectsBadCodesAndUpdatesInPlace(t *testing.T) {
 	}
 }
 
-// Mint's cluster seam: the Reserve hook is the atomic code reservation.
+// Mint's reservation: Store.Reserve is the atomic code reservation.
 // "Taken" retries with a fresh code, the store being unreachable or full
 // passes straight through with no room left behind, and the CR handed to
 // the hook carries the room's identity.
@@ -339,7 +339,7 @@ func TestMintReserveSeam(t *testing.T) {
 	var seen []*rooms.Room
 	var answers []error
 	f := newFixture(t, func(o *Options) {
-		o.Reserve = func(_ context.Context, cr *rooms.Room) error {
+		storeHooks(o).reserve = func(_ context.Context, cr *rooms.Room) error {
 			mu.Lock()
 			defer mu.Unlock()
 			seen = append(seen, cr)

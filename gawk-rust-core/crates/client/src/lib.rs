@@ -17,6 +17,8 @@ pub mod android;
 pub mod broadcast;
 pub mod localrelay;
 pub mod notices;
+pub mod reports;
 pub mod rooms;
+pub mod safety;
 pub mod servers;
 pub mod viewer;

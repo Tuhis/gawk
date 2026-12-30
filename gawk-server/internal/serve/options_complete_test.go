@@ -108,51 +108,43 @@ func checkMapped(t *testing.T, name string, opts any, notMapped map[string]strin
 }
 
 func TestRegistryOptionsMapEveryField(t *testing.T) {
-	const run = "wiring: Run installs it, not the config"
+	const run = "wiring: bound by hubHooks, not the config (TestHubHooksBindEveryHook)"
 	const fixed = "no knob by design: the hub's default is the product's"
 	checkMapped(t, "hub.Options", registryOptions(filledConfig(t)), map[string]string{
-		"QueueDepth":         fixed,
-		"StripeLegLease":     fixed,
-		"StripeDrainLinger":  fixed,
-		"UndeliverableAfter": fixed,
-		"DVRProgressTimeout": fixed,
-		"OnPublisherClosed":  run,
-		"OnBroadcastExpired": run,
-		"OnPublisherStalled": run,
-		"OnOriginEnded":      run,
-		"OnEvent":            run,
-		"IDReserved":         run,
-		"PopOf":              run,
+		"QueueDepth":               fixed,
+		"StripeLegLease":           fixed,
+		"StripeDrainLinger":        fixed,
+		"UndeliverableAfter":       fixed,
+		"DVRProgressTimeout":       fixed,
+		"Hooks.OnPublisherClosed":  run,
+		"Hooks.OnBroadcastExpired": run,
+		"Hooks.OnPublisherStalled": run,
+		"Hooks.OnOriginEnded":      run,
+		"Hooks.OnEvent":            run,
+		"Hooks.IDReserved":         run,
+		"Hooks.PopOf":              run,
 	})
 }
 
 func TestRoomOptionsMapEveryField(t *testing.T) {
-	const run = "wiring: Run and the cluster seams install it, not the config"
+	const run = "wiring: Run installs it, not the config"
 	const fixed = "no knob by design: the registry's default is the product's"
 	checkMapped(t, "roomsrv.Options", roomOptions(filledConfig(t)), map[string]string{
-		"Broadcasts":           run,
-		"Tokens":               run,
-		"Obfuscate":            run,
-		"Log":                  run,
-		"PodName":              run,
-		"Now":                  "test seam",
-		"AfterFunc":            "test seam",
-		"RefreshInterval":      fixed,
-		"UnknownIsExpired":     run,
-		"OnEvent":              run,
-		"OnRoomEnded":          run,
-		"OnRoomEmpty":          run,
-		"OnAttachmentsChanged": run,
-		"Reserve":              run,
-		"Unreserve":            run,
-		"AttachSecret":         run,
-		"VoiceEpoch":           run,
-		"VoiceRoomsInUse":      run,
-		"OnVoiceChanged":       run,
-		"CameraConfirm":        run,
-		"OnCameraEnd":          run,
-		"OnCameraRevoked":      run,
-		"CallTelemetry":        run,
+		"Broadcasts":      run,
+		"Tokens":          run,
+		"Obfuscate":       run,
+		"Log":             run,
+		"Now":             "test seam",
+		"AfterFunc":       "test seam",
+		"RefreshInterval": fixed,
+		"Store":           run,
+		"OnEvent":         run,
+		"OnVoiceChanged":  run,
+		"CameraConfirm":   run,
+		"OnCameraEnd":     run,
+		"OnCameraRevoked": run,
+		"CallTelemetry":   run,
+		"Reports":         run,
 		// Ticket lifetimes and coalescing intervals are protocol constants
 		// (docs/93 §5.2, docs/95 §5.9, docs/100 §5.8), not operator knobs.
 		"Cameras.PublishTicketTTL": fixed,
@@ -165,7 +157,16 @@ func TestRoomOptionsMapEveryField(t *testing.T) {
 		// The room lease's duration, which the store owns; the registry's
 		// default restates it.
 		"Ask.LeaseDuration": fixed,
-		"Ask.Store":         run,
+	})
+}
+
+// R100 (docs/103 D7): the report limits reach the queue (the R2 rule).
+func TestReportsOptionsMapEveryField(t *testing.T) {
+	checkMapped(t, "reports.Options", reportsOptions(filledConfig(t)), map[string]string{
+		"MaxRecords": "no knob by design: docs/103 D8's bound",
+		"MaxAge":     "no knob by design: docs/103 D8's bound",
+		"Now":        "test seam",
+		"Metrics":    "wiring: Run installs it, not the config",
 	})
 }
 
@@ -182,14 +183,14 @@ func TestLimitsCoverEveryFeatureSwitch(t *testing.T) {
 		"max_rooms", "max_room_broadcasts", "max_room_participants", "conn_rate_limit", "conn_burst_limit",
 		"voice_max_rooms", "voice_max_users_per_room", "max_room_cameras", "camera_max_bandwidth_bytes",
 		"max_calls_per_ip", "room_max_peeks", "room_max_peeks_per_ip", "room_max_knocks", "room_max_knocks_per_ip",
-		"room_knock_timeout_seconds",
+		"room_knock_timeout_seconds", "report_rate_session", "report_rate_ip",
 	} {
 		v, ok := l[name]
 		if !ok || v == 0 {
 			t.Errorf("limits()[%q] = %v, %v with every knob set", name, v, ok)
 		}
 	}
-	if len(l) != 20 {
-		t.Errorf("limits() has %d series; this test names 20. A new one needs a line here: %s", len(l), fmt.Sprint(l))
+	if len(l) != 22 {
+		t.Errorf("limits() has %d series; this test names 22. A new one needs a line here: %s", len(l), fmt.Sprint(l))
 	}
 }

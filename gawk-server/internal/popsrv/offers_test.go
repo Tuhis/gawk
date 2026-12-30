@@ -15,22 +15,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
-	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
-)
-
-// demandDeferrer restates the interface W3-uplink declares in
-// transport/pop_demand.go, so this package proves it implements it without
-// referencing a same-wave symbol (contract §4).
-type demandDeferrer interface {
-	Defer(remote netip.Addr, lr bool) time.Duration
-}
-
-var (
-	_ transport.Offerer = (*Offers)(nil)
-	_ demandDeferrer    = (*Offers)(nil)
 )
 
 const (
@@ -55,15 +43,13 @@ func linkedFilePop(name, uid string) *pops.Pop {
 	return &p
 }
 
-func offersOver(t *testing.T, defer_ time.Duration, ps ...*pops.Pop) (*Offers, *Manager, *fakeSource) {
+func offersOver(t *testing.T, defer_ time.Duration, ps ...*pops.Pop) *Manager {
 	t.Helper()
 	src := &fakeSource{pops: map[string]*pops.Pop{}}
 	for _, p := range ps {
 		src.pops[p.Name] = p
 	}
-	m := New(Options{Pod: "home-0", Source: src, Status: popsrc.NewMemStatus(src), Log: harnessLog(t)})
-	t.Cleanup(m.Close)
-	return NewOffers(m, OffersOptions{Defer: defer_, Log: harnessLog(t)}), m, src
+	return New(t.Context(), Options{Pod: "home-0", Source: src, Status: popsrc.NewMemStatus(src), OfferDefer: defer_, Log: harnessLog(t)})
 }
 
 func hashOf(t *testing.T, h string) [32]byte {
@@ -79,7 +65,7 @@ func hashOf(t *testing.T, h string) [32]byte {
 
 // IPv4 matches exactly, IPv6 on the /64; everything else gets nothing.
 func TestOfferMatchesV4ExactlyAndV6OnTheSlash64(t *testing.T) {
-	o, _, _ := offersOver(t, 2*time.Second, linkedFilePop("assembly-2026", offerUID))
+	o := offersOver(t, 2*time.Second, linkedFilePop("assembly-2026", offerUID))
 	for _, tc := range []struct {
 		remote string
 		want   bool
@@ -103,11 +89,43 @@ func TestOfferMatchesV4ExactlyAndV6OnTheSlash64(t *testing.T) {
 	}
 }
 
+// A link-home pod that died takes its PoP's link with it but leaves
+// status.link connected. Its lease stops being renewed, and once several
+// renewals are missing the other pods stop offering a relay nobody can vouch
+// for. A late renewal or two is a slow API server, not a dead link.
+func TestAPoPWhoseLinkHolderDiedIsNotOffered(t *testing.T) {
+	p := linkedFilePop("assembly-2026", offerUID)
+	guest := netip.MustParseAddr("203.0.113.7")
+	o := offersOver(t, 0, p)
+	now := p.Status.Lease.RenewedAt.Time
+	o.opts.Now = func() time.Time { return now }
+	for _, tc := range []struct {
+		age  time.Duration
+		want bool
+	}{
+		{0, true},
+		{3 * poplink.LeaseRenew, true},
+		{LeaseStale, true},
+		{LeaseStale + time.Second, false},
+	} {
+		now = p.Status.Lease.RenewedAt.Add(tc.age)
+		if _, ok := o.Offer(guest, false); ok != tc.want {
+			t.Errorf("lease renewed %v ago: offered %v, want %v", tc.age, ok, tc.want)
+		}
+	}
+	// The PoP relinked: a renewal brings the offer back.
+	at := metav1.NewTime(now)
+	p.Status.Lease.RenewedAt = &at
+	if _, ok := o.Offer(guest, false); !ok {
+		t.Error("no offer after a renewal")
+	}
+}
+
 // The offer names the PoP by its UID, carries its display name, a
 // validity and the pinned IP-literal candidate with both hashes; it
 // encodes on the wire.
 func TestOfferCarriesTheHandleNameAndPinnedCandidate(t *testing.T) {
-	o, _, _ := offersOver(t, 2*time.Second, linkedFilePop("assembly-2026", offerUID))
+	o := offersOver(t, 2*time.Second, linkedFilePop("assembly-2026", offerUID))
 	got, ok := o.Offer(netip.MustParseAddr("203.0.113.7"), true)
 	if !ok {
 		t.Fatal("no offer for a matching client")
@@ -169,7 +187,7 @@ func TestOfferCandidates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := linkedFilePop("assembly-2026", offerUID)
 			tc.mutate(p)
-			o, _, _ := offersOver(t, 0, p)
+			o := offersOver(t, 0, p)
 			got, ok := o.Offer(netip.MustParseAddr("203.0.113.7"), false)
 			if !ok {
 				t.Fatal("no offer")
@@ -207,7 +225,7 @@ func TestNoOfferWithoutAReachableAutoSwitchingLinkedPoP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := linkedFilePop("assembly-2026", offerUID)
 			tc.mutate(p)
-			o, _, _ := offersOver(t, 2*time.Second, p)
+			o := offersOver(t, 2*time.Second, p)
 			if got, ok := o.Offer(netip.MustParseAddr("203.0.113.7"), true); ok {
 				t.Fatalf("offer = %+v", got)
 			}
@@ -223,7 +241,7 @@ func TestNoOfferWithoutAReachableAutoSwitchingLinkedPoP(t *testing.T) {
 func TestOfferTruncatesALongDisplayName(t *testing.T) {
 	p := linkedFilePop("assembly-2026", offerUID)
 	p.Spec.DisplayName = strings.Repeat("ä", 40) // 80 bytes
-	o, _, _ := offersOver(t, 0, p)
+	o := offersOver(t, 0, p)
 	got, ok := o.Offer(netip.MustParseAddr("203.0.113.7"), false)
 	if !ok {
 		t.Fatal("no offer")
@@ -244,9 +262,8 @@ func TestTheHandleIsIdenticalAcrossPodsAndARestart(t *testing.T) {
 	var obfuscated []string
 	for _, pod := range []string{"home-0", "home-1", "home-0-restarted"} {
 		r := hub.NewRegistry(harnessLog(t), hub.Options{})
-		m := New(Options{Pod: pod, Source: src, Status: popsrc.NewMemStatus(src), Registry: r, Log: harnessLog(t)})
-		got, ok := NewOffers(m, OffersOptions{}).Offer(netip.MustParseAddr("203.0.113.7"), false)
-		m.Close()
+		m := New(t.Context(), Options{Pod: pod, Source: src, Status: popsrc.NewMemStatus(src), Registry: r, Log: harnessLog(t)})
+		got, ok := m.Offer(netip.MustParseAddr("203.0.113.7"), false)
 		if !ok {
 			t.Fatalf("%s: no offer", pod)
 		}
@@ -266,7 +283,7 @@ func TestTheHandleIsIdenticalAcrossPodsAndARestart(t *testing.T) {
 // A matching lr=1 session's demand is held for -pop-offer-defer; one
 // without lr, or without a match, is not held at all.
 func TestDeferHoldsOnlyAMatchingFollower(t *testing.T) {
-	o, _, _ := offersOver(t, 1500*time.Millisecond, linkedFilePop("assembly-2026", offerUID))
+	o := offersOver(t, 1500*time.Millisecond, linkedFilePop("assembly-2026", offerUID))
 	for _, tc := range []struct {
 		remote string
 		lr     bool
@@ -286,7 +303,7 @@ func TestDeferHoldsOnlyAMatchingFollower(t *testing.T) {
 		t.Errorf("Defer(unknown remote) = %v", got)
 	}
 	// A zero defer (-pop-offer-defer 0s) turns the hold off.
-	o0, _, _ := offersOver(t, 0, linkedFilePop("assembly-2026", offerUID))
+	o0 := offersOver(t, 0, linkedFilePop("assembly-2026", offerUID))
 	if got := o0.Defer(netip.MustParseAddr("203.0.113.7"), true); got != 0 {
 		t.Errorf("Defer with -pop-offer-defer 0 = %v", got)
 	}
@@ -296,24 +313,23 @@ func TestDeferHoldsOnlyAMatchingFollower(t *testing.T) {
 func TestOffersAreCounted(t *testing.T) {
 	p := linkedFilePop("assembly-2026", offerUID)
 	src := &fakeSource{pops: map[string]*pops.Pop{p.Name: p}}
-	m := New(Options{Source: src, Status: popsrc.NewMemStatus(src), Log: harnessLog(t)})
-	defer m.Close()
 	reg := prometheus.NewRegistry()
-	o := NewOffers(m, OffersOptions{Defer: time.Second, Prom: reg})
+	opts := Options{Source: src, Status: popsrc.NewMemStatus(src), OfferDefer: time.Second, Prom: reg, Log: harnessLog(t)}
+	o := New(t.Context(), opts)
 	o.Offer(netip.MustParseAddr("203.0.113.7"), true)
 	o.Offer(netip.MustParseAddr("203.0.113.7"), false)
 	o.Offer(netip.MustParseAddr("198.51.100.7"), true)
 	o.Defer(netip.MustParseAddr("203.0.113.7"), true)
 	o.Defer(netip.MustParseAddr("203.0.113.7"), false)
-	if n := o.Sent("assembly-2026"); n != 2 {
+	if n := o.offers.count("assembly-2026"); n != 2 {
 		t.Fatalf("Sent = %d, want 2", n)
 	}
-	if n := testutil.ToFloat64(o.metrics.offers); n != 2 {
+	if n := testutil.ToFloat64(o.offers.metrics.offers); n != 2 {
 		t.Fatalf("gawk_pop_offers_total = %v, want 2", n)
 	}
-	if n := testutil.ToFloat64(o.metrics.defers); n != 1 {
+	if n := testutil.ToFloat64(o.offers.metrics.defers); n != 1 {
 		t.Fatalf("gawk_pop_offer_defers_total = %v, want 1", n)
 	}
-	// A second Offers on the same registry (a re-wire) must not panic.
-	NewOffers(m, OffersOptions{Prom: reg})
+	// A second Manager on the same registry (a re-wire) must not panic.
+	New(t.Context(), opts)
 }

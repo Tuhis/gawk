@@ -10,15 +10,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import b from '../broadcaster/broadcaster.module.css';
 import s from './obs.module.css';
 import { Button } from '../../ui/Button';
+import { AudienceChip, CodeChip, LiveBadge } from '../../ui/Chips';
 import { GlassPanel } from '../../ui/GlassPanel';
-import { IconButton } from '../../ui/IconButton';
-import { CopyIcon, EyeIcon, LockIcon } from '../../ui/Icons';
+import { CopyIcon, LockIcon } from '../../ui/Icons';
 import { getWhipStatusUrl, getWhipUrl, requiresPublishSecret, SOURCE_URL } from '../../config';
 import { selectCertHashList, useTransportStore } from '../../state/transportStore';
 import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../terms/acceptance';
 import { PublishSecretModal, SECRET_MAYBE_REQUIRED_NOTE, TermsPromptModal } from '../broadcaster/PublishPrompts';
 import { buildViewLink } from '../../lib/shareLink';
-import { fmtWatching } from '../../lib/format';
 import { hashWithPathKeepingQuery } from '../../routing';
 import { AdvancedChip } from './AdvancedChip';
 import { obsIngestAvailable } from './availability';
@@ -687,21 +686,9 @@ function LiveView({
   return (
     <>
       <div className={s.liveBar}>
-        <span className={b.liveBadge}>
-          <span className={b.liveDot} aria-hidden="true" />
-          LIVE
-        </span>
-        <span className={b.code}>
-          <code>{code}</code>
-          <IconButton label={linkCopied ? 'Copied' : 'Copy link'} onClick={onCopyLink}>
-            <CopyIcon />
-          </IconButton>
-        </span>
-        {status.viewers !== undefined && (
-          <span className={`${b.badge} ${b.watchingBadge}`}>
-            <EyeIcon /> {fmtWatching(status.viewers)}
-          </span>
-        )}
+        <LiveBadge />
+        <CodeChip code={code} copyLabel="Copy link" copied={linkCopied} onCopy={onCopyLink} />
+        {status.viewers !== undefined && <AudienceChip count={status.viewers} />}
       </div>
       <div role="status">
         <h1 className={s.title}>{view.title}</h1>

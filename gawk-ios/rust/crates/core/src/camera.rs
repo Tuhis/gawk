@@ -590,7 +590,7 @@ impl RoomWatcher {
         // SAFETY: as `Broadcaster::push_video`: Swift keeps the buffer alive
         // for the call; it is only borrowed, and VideoToolbox retains it.
         let pixels = unsafe { &*(pixel_buffer as *const objc2_core_video::CVPixelBuffer) };
-        p.push_video(pixels, Some(pts_100ns), 0);
+        p.push_video(pixels, pts_100ns, 0);
     }
 }
 

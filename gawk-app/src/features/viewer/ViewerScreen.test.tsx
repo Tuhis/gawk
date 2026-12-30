@@ -81,6 +81,7 @@ vi.mock('../../config', async (importActual) => ({
 import { ViewerScreen } from './ViewerScreen';
 import { LANDSCAPE_PHONE_QUERY, NARROW_QUERY } from '../../lib/useMediaMatch';
 import { TOUCH_QUERY } from '../../lib/touch';
+import { SLOW_CONNECT_MS } from '../../lib/slowConnectHint';
 import { useTransportStore } from '../../state/transportStore';
 import { resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
 
@@ -119,7 +120,27 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const IPHONE_SAFARI =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3.1 Mobile/15E148 Safari/604.1';
+
 describe('ViewerScreen states', () => {
+  it('points a Safari viewer nobody answers at iCloud Private Relay', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_SAFARI);
+    vi.useFakeTimers();
+    try {
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await act(async () => vi.advanceTimersByTime(SLOW_CONNECT_MS - 1));
+      expect(screen.queryByText(/Private Relay/)).toBeNull();
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(screen.getByText(/Private Relay/)).toBeTruthy();
+      act(() => sessions[0].cbs.onConnected());
+      expect(screen.queryByText(/Private Relay/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('shows a connecting card until connected, then live', async () => {
     render(<ViewerScreen broadcastId="AB2CD3" />);
     await waitFor(() => expect(sessions).toHaveLength(1));
@@ -765,8 +786,10 @@ describe('ViewerScreen menu button (touch reachability)', () => {
       expect(screen.queryByText(pattern)).toBeNull();
     }
     // Stats, Fullscreen, Playback settings…, Copy link, Terms of use, Leave —
-    // plus Mute on a stream that carries audio.
-    expect(rows.length).toBeLessThanOrEqual(7);
+    // plus Mute on a stream that carries audio, and R100's Block stream…
+    // (Report stream… only on a relay that takes reports; this one sent no
+    // identity).
+    expect(rows.length).toBeLessThanOrEqual(8);
     devEnv.value = true;
   });
 

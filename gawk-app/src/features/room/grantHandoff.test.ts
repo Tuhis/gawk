@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyRouteGrant, clearGrant, formatGrant, parseGrant, readGrant, stashGrant, stashPass } from './grantHandoff';
+import { applyRouteGrant, clearGrant, parseGrant, readGrant, stashGrant, stashPass } from './grantHandoff';
 import { parseRoute } from '../../routing';
 
 const TOKEN = 'a'.repeat(32);
@@ -26,12 +26,6 @@ describe('parseGrant', () => {
     expect(parseGrant('')).toBeNull();
     expect(parseGrant('not-hex')).toBeNull();
     expect(parseGrant('c:1234')).toBeNull();
-  });
-
-  it('round-trips through formatGrant', () => {
-    for (const g of [parseGrant(`c:${TOKEN}`)!, parseGrant('a:s3cret')!]) {
-      expect(parseGrant(formatGrant(g))).toEqual(g);
-    }
   });
 });
 
@@ -81,11 +75,10 @@ describe('applyRouteGrant (the rewrite before first render)', () => {
 describe('the pass grant (R97 AJ6)', () => {
   const PASS = 'b'.repeat(32);
 
-  it('parses, formats and round-trips p:<hex32>', () => {
+  it('parses p:<hex32>, lower-casing it', () => {
     expect(parseGrant(`p:${PASS.toUpperCase()}`)).toEqual({ kind: 'pass', passHex: PASS });
     expect(parseGrant('p:1234')).toBeNull();
-    expect(formatGrant({ kind: 'pass', passHex: PASS })).toBe(`p:${PASS}`);
-    expect(parseGrant(formatGrant({ kind: 'pass', passHex: PASS }))).toEqual({ kind: 'pass', passHex: PASS });
+    expect(parseGrant(`p:${PASS}`)).toEqual({ kind: 'pass', passHex: PASS });
   });
 
   it('is stashed and read back per room', () => {

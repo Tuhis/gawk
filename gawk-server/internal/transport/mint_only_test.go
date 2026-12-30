@@ -81,12 +81,8 @@ func startBusServer(t *testing.T, ctx context.Context, cfg config.Config) busSer
 	if err != nil {
 		t.Fatalf("GenerateDevCert: %v", err)
 	}
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := pc.LocalAddr().(*net.UDPAddr).Port
-	pc.Close()
+	udpConn := listenLoopback(t)
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
 
 	cfg.Addr = fmt.Sprintf("127.0.0.1:%d", port)
 	if cfg.MaxSubscribers == 0 {
@@ -103,12 +99,14 @@ func startBusServer(t *testing.T, ctx context.Context, cfg config.Config) busSer
 		MaxSubscribers: cfg.MaxSubscribers,
 		BroadcastGrace: cfg.BroadcastGrace,
 		MaxBroadcasts:  cfg.MaxBroadcasts,
-		OnEvent:        bus.hook,
+		Hooks: hub.Hooks{
+			OnEvent: bus.hook,
+		},
 	})
 	sm := metrics.NewServerMetrics(prometheus.NewRegistry())
 	srv := New(cfg, reg, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }, discardLog, sm)
 	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	go func() { done <- srv.Serve(ctx, udpConn) }()
 	t.Cleanup(func() {
 		select {
 		case <-done:
@@ -340,11 +338,11 @@ func TestMintOnlyPassesEveryPublishGate(t *testing.T) {
 			want: http.StatusTooManyRequests, outcome: metrics.OutcomeLimitRejected,
 		},
 		{
-			// A PoP relay (a MintGate installed) would draw an ID its home
+			// A PoP relay would draw an ID its home
 			// fleet never checked: no mint-only there (docs/83 §12.1).
 			name: "on a PoP relay", target: "https://relay/publish?mint=1",
 			setup: func(_ *testing.T, srv *Server, _ *hub.Registry) {
-				srv.SetMintGate(&recordingMintGate{localOnly: true})
+				srv.SetHomeLink(noHomeLink{})
 			},
 			want: http.StatusNotFound, outcome: metrics.OutcomeNotFound,
 		},

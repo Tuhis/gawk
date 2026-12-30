@@ -172,7 +172,7 @@ func (p *Participant) shareHandoff() {
 		p.reject(wire.RoomCommandShareHandoff, wire.RoomRejectForbidden, "a companion cannot hand off")
 		return
 	}
-	epoch, ok := r.epochFor(rm.code)
+	epoch, ok := r.store.Epoch(rm.code)
 	r.mu.Lock()
 	key := r.shareKeyLocked()
 	if !rm.ended && (rm.cam == nil || key == nil || !ok) {
@@ -224,7 +224,7 @@ func (r *Registry) shareKeyLocked() []byte {
 // share ticket, single use on the home pod, or a companion key. It passes
 // the Ask to join gate on that alone.
 func (r *Registry) checkCompanion(norm string, c JoinCreds) (Grants, error) {
-	epoch, epochOK := r.epochFor(norm)
+	epoch, epochOK := r.store.Epoch(norm)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rm, ok := r.rooms[norm]
@@ -245,8 +245,10 @@ func (r *Registry) checkCompanion(norm string, c JoinCreds) (Grants, error) {
 		if err != nil || t.Code != norm || !epochOK || t.Epoch != epoch {
 			return Grants{}, fmt.Errorf("%w: share ticket", ErrForbidden)
 		}
+		// Single use: the handoff goes with the first join on it, and nothing
+		// puts a nonce back.
 		h, pending := rm.handoffs[t.Nonce]
-		if _, used := r.shareNonces[t.Nonce]; used || !pending || h.owner != t.Participant {
+		if !pending || h.owner != t.Participant {
 			return Grants{}, fmt.Errorf("%w: share ticket used", ErrForbidden)
 		}
 		owner := rm.participants[t.Participant]
@@ -254,12 +256,6 @@ func (r *Registry) checkCompanion(norm string, c JoinCreds) (Grants, error) {
 			return Grants{}, fmt.Errorf("%w: the ticket's owner has left", ErrForbidden)
 		}
 		delete(rm.handoffs, t.Nonce)
-		for n, exp := range r.shareNonces {
-			if !now.Before(exp) {
-				delete(r.shareNonces, n)
-			}
-		}
-		r.shareNonces[t.Nonce] = t.Expiry
 		var cn companionNonce
 		copy(cn[:], t.Nonce[:])
 		return Grants{AttachOK: owner.grants.AttachOK, Companion: &companionBind{nonce: cn, owner: t.Participant, fresh: true}}, nil
@@ -573,38 +569,56 @@ func (r *Registry) endCompanionsLocked(rm *room) []func() {
 	return out
 }
 
-// companionAttachedLocked applies one screen per person (D21) after an
-// attach by p of a: a companion's attach is its owner's and ends the
-// owner's browser share; an owner's browser attach ends its companion's.
-// It returns whether attachments changed beyond a.
-func (r *Registry) companionAttachedLocked(rm *room, p *Participant, a *attachment) bool {
-	changed := false
+// supersededLocked is what an attach of id by p ends, one screen per person
+// (D21): a companion's ends its owner's browser shares, an owner's browser
+// attach ends its companions'.
+func (r *Registry) supersededLocked(rm *room, p *Participant, id string) (browser []*attachment, companions []*shareBinding) {
 	if b := p.share; b != nil {
-		b.broadcasts[a.id] = true
-		var gone []*attachment
-		for _, x := range rm.attachments {
-			if x != a && x.ownerPID == b.owner && !b.broadcasts[x.id] {
-				gone = append(gone, x)
+		for _, a := range rm.attachments {
+			if a.id != id && a.ownerPID == b.owner && !b.broadcasts[a.id] {
+				browser = append(browser, a)
 			}
 		}
-		for _, x := range gone {
-			r.removeAttachmentLocked(rm, x, wire.RoomDetachReasonPublisher)
-			changed = true
-		}
-		if len(gone) > 0 {
-			if o := rm.participants[b.owner]; o != nil {
-				r.sendToLocked(rm, o, wire.RoomEvent{Kind: wire.RoomEventShareEnded, Reason: wire.RoomShareEndedToDesktop})
-			}
-		}
-		return changed
+		return browser, nil
 	}
 	for _, b := range rm.shares {
-		if b.owner == p.id && len(b.broadcasts) > 0 && !b.broadcasts[a.id] {
-			r.endShareLocked(rm, b, wire.RoomShareEndedBrowser)
-			changed = true
+		if b.owner == p.id && len(b.broadcasts) > 0 && !b.broadcasts[id] {
+			companions = append(companions, b)
 		}
 	}
-	return changed
+	return nil, companions
+}
+
+// supersededByLocked counts the attachments supersededLocked would remove.
+func (r *Registry) supersededByLocked(rm *room, p *Participant, id string) int {
+	browser, companions := r.supersededLocked(rm, p, id)
+	n := len(browser)
+	for _, b := range companions {
+		for _, a := range rm.attachments {
+			if b.broadcasts[a.id] {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// companionAttachedLocked applies one screen per person (D21) after an
+// attach by p of a.
+func (r *Registry) companionAttachedLocked(rm *room, p *Participant, a *attachment) {
+	browser, companions := r.supersededLocked(rm, p, a.id)
+	if b := p.share; b != nil {
+		b.broadcasts[a.id] = true
+		for _, x := range browser {
+			r.removeAttachmentLocked(rm, x, wire.RoomDetachReasonPublisher)
+		}
+		if o := rm.participants[b.owner]; o != nil && len(browser) > 0 {
+			r.sendToLocked(rm, o, wire.RoomEvent{Kind: wire.RoomEventShareEnded, Reason: wire.RoomShareEndedToDesktop})
+		}
+	}
+	for _, b := range companions {
+		r.endShareLocked(rm, b, wire.RoomShareEndedBrowser)
+	}
 }
 
 // companionDetachedLocked is the other half of D22: the owner detaching its

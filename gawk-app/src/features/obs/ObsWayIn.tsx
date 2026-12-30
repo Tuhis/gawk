@@ -7,8 +7,8 @@
 // glass pill with the LIVE badge. That read happens once, on mount, and only
 // when a key is saved (U7).
 import { useEffect, useState } from 'react';
-import b from '../broadcaster/broadcaster.module.css';
 import s from './obs.module.css';
+import { LiveBadge } from '../../ui/Chips';
 import { getWhipStatusUrl } from '../../config';
 import { hashWithPathKeepingQuery } from '../../routing';
 import { AdvancedChip } from './AdvancedChip';
@@ -41,10 +41,7 @@ export function ObsWayIn({ serverUrl }: { serverUrl: string }) {
   if (saved !== null && live !== null && live.key === saved.key) {
     return (
       <p className={s.wayInLive} data-testid="obs-way-in">
-        <span className={b.liveBadge}>
-          <span className={b.liveDot} aria-hidden="true" />
-          LIVE
-        </span>
+        <LiveBadge />
         <span>
           OBS is streaming on <code>{saved.broadcastId}</code> ·{' '}
           <a href={href} className={s.link}>

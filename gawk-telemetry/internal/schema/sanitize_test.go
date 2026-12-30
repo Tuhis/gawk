@@ -319,21 +319,6 @@ func TestReadersReportAbsenceAndWrongTypes(t *testing.T) {
 	}
 }
 
-func TestDescribeKindsNamesEveryField(t *testing.T) {
-	got := DescribeKinds(testKnown)
-	if !strings.HasPrefix(got, fmt.Sprintf("%d known fields: ", len(testKnown))) {
-		t.Errorf("DescribeKinds = %q", got)
-	}
-	for k := range testKnown {
-		if !strings.Contains(got, k) {
-			t.Errorf("DescribeKinds omits %q: %q", k, got)
-		}
-	}
-	if got := DescribeKinds(nil); got != "0 known fields: " {
-		t.Errorf("DescribeKinds(nil) = %q", got)
-	}
-}
-
 // A drop is one anomaly, whichever path rejected it. A KindAny field walks
 // sanitizeAny, which counts its own rejections (it has to: nested values and
 // unknown fields have no other counter), so the typed path must not count the

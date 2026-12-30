@@ -32,18 +32,13 @@ func TestAMatchingGuestGetsTheOfferFromEveryPod(t *testing.T) {
 		o.LAN = lanaddr.NewWatcher("192.168.1.20", time.Hour)
 		o.Rolling = rolling
 	}))
-	offers := make([]*popsrv.Offers, len(f.Pods))
-	for i, pod := range f.Pods {
-		offers[i] = popsrv.NewOffers(pod.Manager, popsrv.OffersOptions{Defer: 2 * time.Second})
-		pod.Server.SetOfferer(offers[i])
-	}
 	f.Route(1)
 	pairLinked(t, f, pop)
 	uid := string(f.GetPop(t, popName).UID)
 	cur, next := rolling.Hashes()
 	loopback := netip.MustParseAddr("127.0.0.1")
 	popsrvtest.WaitFor(t, "home-0 sees the link in status", func() bool {
-		_, ok := offers[0].Offer(loopback, false)
+		_, ok := f.Pods[0].Manager.Offer(loopback, false)
 		return ok
 	})
 
@@ -67,7 +62,7 @@ func TestAMatchingGuestGetsTheOfferFromEveryPod(t *testing.T) {
 	f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.Guests.AutoSwitch = &off })
 	for i := range f.Pods {
 		popsrvtest.WaitFor(t, "autoSwitch false reaches the matcher", func() bool {
-			_, ok := offers[i].Offer(loopback, false)
+			_, ok := f.Pods[i].Manager.Offer(loopback, false)
 			return !ok
 		})
 	}

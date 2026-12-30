@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.82.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.0...gawk-app/v0.82.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app:** connect the encoded sound to iPhone fullscreen ([#1185](https://github.com/Tuhis/gawk/issues/1185)) ([7d7a362](https://github.com/Tuhis/gawk/commit/7d7a3627d5ae67173a3ef6dff0509017e57d5845))
+* **app:** say that phone browsers share the screen without sound ([#1178](https://github.com/Tuhis/gawk/issues/1178)) ([c71cdef](https://github.com/Tuhis/gawk/commit/c71cdeff1822f76ab8135a17dd285b06b4ad4aa2))
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+* **report:** don't send a person report across a room restart ([#1169](https://github.com/Tuhis/gawk/issues/1169)) ([3af89fc](https://github.com/Tuhis/gawk/commit/3af89fcac1f970f35db12b6de6dd4c936afb700a)), refs [#1158](https://github.com/Tuhis/gawk/issues/1158)
+
+## [0.82.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.1...gawk-app/v0.82.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
+
+### Bug Fixes
+
+* **app:** say when iCloud Private Relay may be blocking Safari ([#1171](https://github.com/Tuhis/gawk/issues/1171)) ([6188d33](https://github.com/Tuhis/gawk/commit/6188d33bb19516c1797f90b09bfbc4150bbdb013))
+
+## [0.81.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.0...gawk-app/v0.81.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **app:** restore the LIVE badge, code and viewer chips for OBS streams ([#1149](https://github.com/Tuhis/gawk/issues/1149)) ([ebb58c1](https://github.com/Tuhis/gawk/commit/ebb58c16c08d010f84cb41c5804a3fdc7445269b))
+* **gawk-app:** fit the call lobby to a phone screen ([#1078](https://github.com/Tuhis/gawk/issues/1078)) ([516e10c](https://github.com/Tuhis/gawk/commit/516e10c19b7fdbb787651b14c5571ea95341c69e))
+* **gawk-app:** keep the room's centre card out from under a phone sheet ([#1093](https://github.com/Tuhis/gawk/issues/1093)) ([a5db612](https://github.com/Tuhis/gawk/commit/a5db612cffd3fbdd456b7dc8ecaee4ae278461ed))
+* start rooms and calls on home before following a local relay ([#1123](https://github.com/Tuhis/gawk/issues/1123)) ([da711f0](https://github.com/Tuhis/gawk/commit/da711f03af475fc0eb7b226343e879aaaf4d5a7a))
+
 ## [0.81.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.80.0...gawk-app/v0.81.0) (2026-12-17)
 
 

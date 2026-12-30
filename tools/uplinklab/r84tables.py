@@ -53,11 +53,6 @@ def f(x, d=0):
     return "–" if x is None else f"{x:.{d}f}"
 
 
-def sv(s, k):
-    x = s["view"][k]
-    return f"{f(min(100, x['shownPct']), 1)} % · {f(x['stallPct'], 1)} %"
-
-
 SHIFTS = ("4.17", "8.33", "12.5")  # phase.py's
 
 
@@ -82,10 +77,6 @@ def med(name, mode, k):
     low = min(min(100, v["shownPct"]) for v in vs)
     mark = f" (one phase {low:.1f})" if sh - low >= 5 else ""
     return f"{sh:.1f} % · {st:.1f} %{mark}"
-
-
-def nph(name, mode):
-    return len(phases(name, mode, "adaptive"))
 
 
 def lat(s, k):

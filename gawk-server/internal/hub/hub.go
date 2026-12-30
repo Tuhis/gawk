@@ -180,7 +180,7 @@ type Registry struct {
 	// folded holds the counters of everything whose owner is gone: expired
 	// broadcasts, and subscribers that closed after their hub did
 	// (counters.go). The three ingress tallies are folded per leg.
-	folded             hubCounters
+	folded             Counters
 	totalIngress       ingressTally
 	totalEdgeIngress   ingressTally
 	totalPopLegIngress ingressTally
@@ -190,6 +190,33 @@ type Registry struct {
 	// statsKey keys ObfuscateID so /statusz broadcast keys can't be
 	// brute-forced back to joinable IDs (see Options.StatsKey).
 	statsKey []byte
+}
+
+// primes is what a hub replays to a late joiner. All of it belongs to one
+// publisher session and is dropped together, by resetting the struct: a cache
+// added here needs no reset of its own.
+type primes struct {
+	// cachedKeyframe holds the full StreamFrame message of the last complete
+	// keyframe, replayed verbatim to prime late joiners; immutable once set.
+	cachedKeyframe          []byte
+	cachedKeyframeID        uint32
+	cachedKeyframeHasConfig bool
+
+	// cachedClockMapping holds the latest ClockMapping datagram verbatim
+	// (docs/15): relayed live, replayed to prime late joiners, and
+	// invalidated on a new publisher session (a new clock timeline).
+	cachedClockMapping []byte
+
+	// cachedAudioConfig holds the latest AudioConfig datagram, with the
+	// ClockMapping lifecycle (docs/20). The broadcaster re-sends it at 1 Hz,
+	// so a cleared cache heals within a second.
+	cachedAudioConfig []byte
+
+	// cachedViewerCount holds the latest global ViewerCount datagram verbatim,
+	// with the ClockMapping lifecycle (docs/23). On an origin the count pump
+	// produces it; on an edge it arrives from upstream and is forwarded
+	// verbatim (counts are pod-independent, no per-hop rewrite).
+	cachedViewerCount []byte
 }
 
 // broadcastHub is the per-broadcast session unit.
@@ -231,33 +258,17 @@ type broadcastHub struct {
 	// and the Lease, not grace, is its liveness truth. Flipped only through
 	// setRoleLocked so ingress-loss counts never cross legs.
 	edge bool
+	// popFed marks an origin hub whose publisher is a PoP's uplink leg, or was
+	// until the grace it is in: unlike publisherKind it outlives the session,
+	// and only a broadcaster's claim clears it (countsAsBroadcast).
+	popFed bool
 
 	subs map[*Subscriber]struct{}
 
-	// cachedKeyframe holds the full StreamFrame message of the last complete
-	// keyframe, replayed verbatim to prime late joiners; immutable once set.
+	primes
 	// keyframeSeq is a per-hub monotonic counter (never reset, even across
 	// publisher restarts) so a late prime can't supersede a newer keyframe.
-	cachedKeyframe          []byte
-	cachedKeyframeID        uint32
-	cachedKeyframeHasConfig bool
-	keyframeSeq             uint64
-
-	// cachedClockMapping holds the latest ClockMapping datagram verbatim
-	// (docs/15): relayed live, replayed to prime late joiners, and
-	// invalidated on a new publisher session (a new clock timeline).
-	cachedClockMapping []byte
-
-	// cachedAudioConfig holds the latest AudioConfig datagram, with the
-	// ClockMapping lifecycle (docs/20). The broadcaster re-sends it at 1 Hz,
-	// so a cleared cache heals within a second.
-	cachedAudioConfig []byte
-
-	// cachedViewerCount holds the latest global ViewerCount datagram verbatim,
-	// with the ClockMapping lifecycle (docs/23). On an origin the count pump
-	// produces it; on an edge it arrives from upstream and is forwarded
-	// verbatim (counts are pod-independent, no per-hop rewrite).
-	cachedViewerCount []byte
+	keyframeSeq uint64
 
 	// startedAt is when this hub was registered — the BROADCAST's age (it
 	// survives grace and reclaims) for GET /internal/admin/broadcasts
@@ -287,7 +298,7 @@ type broadcastHub struct {
 
 	// This broadcast's counters: its own traffic, plus what its closed
 	// subscribers folded in; live subscribers are summed per snapshot.
-	hubCounters
+	Counters
 	// Ingress-loss window: cumulative counters live here — not on the
 	// window — so a publisher-restart window reset can't lose them.
 	ingress     ingressWindow
@@ -354,9 +365,7 @@ func NewRegistry(log *slog.Logger, opts Options) *Registry {
 	statsKey := opts.StatsKey
 	if len(statsKey) != 32 {
 		statsKey = make([]byte, 32)
-		if _, err := rand.Read(statsKey); err != nil {
-			panic("hub: crypto/rand unavailable: " + err.Error())
-		}
+		rand.Read(statsKey)
 	}
 	return &Registry{
 		log:      log,
@@ -366,6 +375,12 @@ func NewRegistry(log *slog.Logger, opts Options) *Registry {
 		statsKey: statsKey,
 	}
 }
+
+// Bind installs the hooks. The registry and the subsystems its hooks reach
+// refer to each other, so a relay builds the registry first and binds once
+// the rest exists. Call it before anything uses the registry: the hooks are
+// read without a lock.
+func (r *Registry) Bind(h Hooks) { r.opts.Hooks = h }
 
 // InvalidatePrimes clears the cached primes NOW, when an edge's upstream
 // session ends, so a viewer joining before the re-attach is never served
@@ -381,13 +396,7 @@ func (r *Registry) InvalidatePrimes(id string) {
 	if !exists {
 		return
 	}
-	b.cachedKeyframe = nil
-	b.cachedKeyframeID = 0
-	b.cachedKeyframeHasConfig = false
-	b.cachedClockMapping = nil
-	// Audio config follows the same rule; the 1 Hz re-send refills it.
-	b.cachedAudioConfig = nil
-	b.cachedViewerCount = nil
+	b.endReplaySessionLocked()
 }
 
 // CloseInternalSubscribers closes every downstream edge session of a
@@ -437,27 +446,9 @@ func (r *Registry) ExternalSubscribers(id string) int {
 	return b.externalSubsLocked()
 }
 
-// ViewerSubscribers reports the local WATCHING-HUMAN count for a broadcast —
-// the number an edge reports upstream. Unlike ExternalSubscribers it
-// excludes stripe legs: a leg keeps an edge alive but must never inflate the
-// audience number.
-func (r *Registry) ViewerSubscribers(id string) int {
-	normID, err := broadcastid.Normalize(id)
-	if err != nil {
-		return 0
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	b, exists := r.hubs[normID]
-	if !exists {
-		return 0
-	}
-	return b.externalHumansLocked()
-}
-
-// idReserved is the mint-time room-code check (see Options.IDReserved).
+// idReserved is the mint-time room-code check (see Hooks.IDReserved).
 func (r *Registry) idReserved(id string) bool {
-	return r.opts.IDReserved != nil && r.opts.IDReserved(id)
+	return r.opts.Hooks.IDReserved != nil && r.opts.Hooks.IDReserved(id)
 }
 
 // BroadcastState is the one-lock read a room needs about an attachment
@@ -497,7 +488,7 @@ func (r *Registry) IngressBytes(id string) (n uint64, ok bool) {
 	if !ok {
 		return 0, false
 	}
-	return b.ingressDatagramBytes + b.keyframeBytesIn, true
+	return b.IngressDatagramBytes + b.KeyframeBytesIn, true
 }
 
 // newHubLocked creates and registers an empty hub. Caller holds r.mu.
@@ -518,7 +509,7 @@ func (r *Registry) newHubLocked(id string) *broadcastHub {
 func (r *Registry) UplinkCarriersEnabled() bool { return r.opts.UplinkCarriers }
 
 func (b *broadcastHub) fanOutLocked(dgram []byte) {
-	b.datagramsRelayed++
+	b.DatagramsRelayed++
 	// The DVR ring is fed ONCE per broadcast, not per subscriber (docs/26).
 	// Only media is retained: control traffic is live-edge by nature and goes
 	// straight out through the sideband, so a DVR subscriber's keepalive is
@@ -567,15 +558,15 @@ func (b *broadcastHub) fanOutLocked(dgram []byte) {
 					classify()
 					if stripeIsDelta && !s.wantsDeltaLocked(stripeOrd, stripeNow) {
 						if !s.stripeLeg {
-							b.stripeSuppressedDatagrams++
+							b.StripeSuppressedDatagrams++
 						}
 						continue
 					}
 				}
 				s.enqueueLocked(dgram)
-				b.parityDatagramsForwarded++
+				b.ParityDatagramsForwarded++
 			} else {
-				b.paritySuppressed++
+				b.ParitySuppressed++
 			}
 		}
 		return
@@ -595,7 +586,7 @@ func (b *broadcastHub) fanOutLocked(dgram []byte) {
 			}
 			if stripeIsDelta && !s.wantsDeltaLocked(stripeOrd, stripeNow) {
 				if !s.stripeLeg {
-					b.stripeSuppressedDatagrams++
+					b.StripeSuppressedDatagrams++
 				}
 				continue
 			}

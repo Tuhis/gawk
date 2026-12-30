@@ -30,6 +30,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/ops"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/voice"
@@ -73,6 +74,19 @@ type ClusterCoordinator interface {
 	// when the claimant presented a valid resume token (every /publish/{id});
 	// mint-path claims are create-only (never steal a live holder).
 	Claim(ctx context.Context, broadcastID string, force bool) (int64, error)
+	// ClaimCamera is the mint-path claim for a room camera (R89): the Lease
+	// carries the room from its first write.
+	ClaimCamera(ctx context.Context, broadcastID, room string) (int64, error)
+	// ClaimForPop is Claim for a PoP's uplink leg (docs/76 item 17): only a
+	// Lease reserved for that PoP is takeable, and every other claimant gets
+	// cluster.ErrReserved.
+	ClaimForPop(ctx context.Context, broadcastID, pop string, force bool) (int64, error)
+	// ReleaseGeneration hands back one claim (the uplink linger, docs/76
+	// item 20), and nothing if a newer one holds the Lease.
+	ReleaseGeneration(ctx context.Context, broadcastID string, generation int64) (released bool, err error)
+	// Delete ends a broadcast's Lease if this pod holds it (CAS-fenced, so a
+	// racing claim wins).
+	Delete(ctx context.Context, broadcastID string) error
 	// ReleaseAll clears this pod's lease holderships (the SIGTERM drain) so
 	// the broadcaster's instant reconnect can claim on another pod.
 	ReleaseAll(ctx context.Context)
@@ -89,6 +103,8 @@ type ClusterCoordinator interface {
 
 // Server wraps a webtransport.Server with the gawk routes.
 type Server struct {
+	// reports is R100's queue (SetReports); nil with -reports off.
+	reports  *reports.Queue
 	cfg      config.Config
 	registry *hub.Registry
 	log      *slog.Logger
@@ -173,42 +189,25 @@ type Server struct {
 	// every test. Atomic, as above.
 	testHookOriginCheckLoopback atomic.Bool
 
-	// R74 PoP seams (docs/76). mintGate is consulted on the mint path
-	// (mint_gate.go); publishObservers are told of every accepted publisher
-	// (publish_observer.go), copy-on-write under publishObserversMu.
-	mintGate           atomic.Pointer[mintGateBox]
-	publishObserversMu sync.Mutex
-	publishObservers   atomic.Pointer[[]PublishObserver]
-	// localRelay (a PoP) and offerer (a home) feed the per-session R74
-	// notices (session_notices.go).
-	localRelay atomic.Pointer[localRelayBox]
-	offerer    atomic.Pointer[offererBox]
-	// popHome serves the /pop/* routes on a home with -pops (pop_routes.go).
+	// homeLink is a PoP relay's link to its home fleet (home_link.go); nil
+	// on every other relay.
+	homeLink atomic.Pointer[homeLinkBox]
+	// popHome is the home side of PoP relays, with -pops (pop_routes.go).
 	popHome atomic.Pointer[popHomeBox]
-	// uplink is the R74 uplink's state: the demand hooks and loops on a
-	// home, the legs' linger watchers (pop_demand.go, pop_publish.go).
+	// uplink is a home's R74 uplink state: the demand loops and the legs'
+	// linger watchers (pop_demand.go, pop_publish.go).
 	uplink popUplinkState
 	// popDown is a PoP relay's downlink (pop_downlink.go), built on the
-	// first local miss once a link source exists; popDownSrc an explicit
-	// source (SetPopDownlink). popDownMu serialises the build.
-	popDown    atomic.Pointer[popDownlink]
-	popDownSrc atomic.Pointer[popDownlinkBox]
-	popDownMu  sync.Mutex
-	// popLegs counts home's /pop/subscribe legs per PoP and broadcast on
-	// this pod (pop_subscribe.go), under popLegsMu.
-	popLegsMu sync.Mutex
-	popLegs   map[string]map[string]int
-	// popSlots is the fleet-wide leg cap's count on a PoP's link-home pod
+	// first local miss. popDownMu serialises the build.
+	popDown   atomic.Pointer[popDownlink]
+	popDownMu sync.Mutex
+	// popSlots is the downlink leg cap's count on a PoP's link-home pod
 	// (pop_legcap.go), per PoP, under popSlotsMu.
 	popSlotsMu sync.Mutex
 	popSlots   map[string]*popLegCount
 	// testHookPopLegTransport adjusts the downlink's leg dialer before each
 	// dial (a test's packet tap and tracer). Atomic, as above.
 	testHookPopLegTransport atomic.Pointer[func(*webtransport.Transport)]
-	// popMod is the R74 moderation reach (pop_moderation.go, telemetry.go).
-	popMod popModeration
-	// roomForwarder sends a linked PoP's room joins home (room_link.go).
-	roomForwarder atomic.Pointer[roomForwarderBox]
 	// voice is R79's observer-link manager (voice_observer.go); nil until
 	// StartVoice, which runs only with voice configured.
 	voice atomic.Pointer[voiceManagerBox]
@@ -542,6 +541,13 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return s.Serve(ctx, udpConn)
+}
+
+// Serve is Run on a socket that is already bound, and closes it. A test
+// binds port 0 itself and serves on that: a port picked, released and bound
+// again can be taken by another process in between.
+func (s *Server) Serve(ctx context.Context, udpConn *net.UDPConn) error {
 	tr := &quic.Transport{Conn: udpConn}
 	if len(s.cfg.StatelessResetKey) == 32 {
 		key := quic.StatelessResetKey(s.cfg.StatelessResetKey)
@@ -740,7 +746,7 @@ func (s *Server) SetCluster(c ClusterCoordinator, podName string) {
 	// Every pod that held a killed broadcast counts its own kill, and an
 	// edge's usually arrives as its origin's 4006 rather than a Ban event.
 	em.terminated = s.metrics.Termination
-	// A no-op until SetPopDemand installs the uplink. Set here, before the
+	// A no-op until SetPopHome installs the home side. Set here, before the
 	// manager is published, so installing it while serving writes nothing a
 	// subscribe miss reads.
 	em.onReserved = s.onReservedMiss
@@ -1071,6 +1077,9 @@ func (s *Server) reserveClaim(w http.ResponseWriter, r *http.Request, src reques
 			"id", normID, "remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
 		if errors.Is(err, hub.ErrMaxBroadcasts) {
 			s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
+			// The edge hub this claim would have made an origin keeps its
+			// viewers, so give it back the pull stopped above.
+			s.resumePull(normID)
 			w.WriteHeader(http.StatusTooManyRequests)
 			return "", nil, false
 		}
@@ -1182,27 +1191,13 @@ func (s *Server) claimTakeoverLease(r *http.Request, src requestSource, sess *we
 	return false
 }
 
-// leaseDeleter is *cluster.Coordinator's Delete: it ends a broadcast's
-// Lease if this pod holds it (CAS-fenced, so a racing claim wins).
-type leaseDeleter interface {
-	Delete(ctx context.Context, broadcastID string) error
-}
-
-// The production coordinator must stay a leaseDeleter, or a failed
-// takeover's Lease would silently outlive its hub.
-var _ leaseDeleter = (*cluster.Coordinator)(nil)
-
 // deleteTakeoverLease ends the Lease claimTakeoverLease took for a hub that
 // has since gone, as the hub's own expiry would have (OnBroadcastExpired).
 // Detached from the request: a client that hangs up must not leak it.
 func (s *Server) deleteTakeoverLease(r *http.Request, coord ClusterCoordinator, normID string) {
-	del, ok := coord.(leaseDeleter)
-	if !ok {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
-	if err := del.Delete(ctx, normID); err != nil {
+	if err := coord.Delete(ctx, normID); err != nil {
 		s.log.Warn("lease delete failed after a failed takeover",
 			"broadcast_key", s.broadcastKey(normID), "err", err)
 	}
@@ -1307,7 +1302,7 @@ func (s *Server) attachPublisher(r *http.Request, src requestSource, slot publis
 		closeWithNotice(sess, wire.CloseCodeTerminatedByOperator, terminationReason)
 		return false
 	}
-	s.publisherLive(r, id, pub)
+	s.publisherLive(r, id)
 
 	// Bind the session so a later token-bearing claim can depose it. False
 	// means a takeover already won since the pre-upgrade claim.
@@ -1403,10 +1398,11 @@ func (s *Server) startPublisherSession(r *http.Request, req publishRequest, isCa
 	// The endpoint record — where the telemetry goes — composes with the
 	// hello and is never sent on /internal/subscribe.
 	s.sendSessionTelemetry(sess.Context(), sess, id, wire.TelemetryRoleBroadcaster, pub.SetTelemetrySession, log)
-	// R40's screening notice (docs/71 D13): the broadcaster is told on the
+	// R40's screening notice (docs/71 D13), and since R100 the reports
+	// notice and terms URL (docs/103 §5.2): the broadcaster is told on the
 	// session it always opens. Off its own goroutine like the /echo send —
 	// the datagram loop below must not wait on a client's uni credit.
-	if s.cfg.ScreeningNotice {
+	if s.publishIdentityOn() {
 		go s.sendRelayIdentity(sess, log)
 	}
 
@@ -1718,11 +1714,6 @@ func (s *Server) negotiateSubscribe(w http.ResponseWriter, r *http.Request) (sub
 	}
 
 	id := r.PathValue("id")
-	if id == "" {
-		s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return subscribeRequest{}, false
-	}
 	q := r.URL.Query()
 
 	// ?delivery=reliable opts into carrier delivery (a query param: the
@@ -1768,24 +1759,12 @@ func (s *Server) negotiateSubscribe(w http.ResponseWriter, r *http.Request) (sub
 	}, true
 }
 
-// locateSubscribeBroadcast checks the broadcast can be subscribed here. On
-// a local miss it tries, in order, the cluster's edge pull, a single-pod
-// home's PoP reservation and a linked PoP's downlink to home; a source that
-// produced the hub is followed by a re-check. demandCtx defers a PoP's
-// demand to the handler's fire.
+// locateSubscribeBroadcast checks the broadcast can be subscribed here: at
+// home (locateHomeBroadcast), else over a linked PoP's downlink to it.
+// demandCtx defers a PoP's demand to the handler's fire.
 func (s *Server) locateSubscribeBroadcast(r *http.Request, id string, demandCtx context.Context) error {
-	err := s.registry.CheckSubscribe(id)
-	if edges := s.edgeManager(); errors.Is(err, hub.ErrNotFound) && edges != nil {
-		// Cluster mode: we don't host this broadcast, but its
-		// origin may be another pod — demand-create the edge pull, then
-		// re-check (the pull creates the local hub on attach).
-		if edgeErr := edges.EnsureEdge(demandCtx, id); edgeErr == nil {
-			err = s.registry.CheckSubscribe(id)
-		}
-	} else if errors.Is(err, hub.ErrNotFound) && s.popWaitSinglePod(demandCtx, id) {
-		// A single-pod home's PoP reservation (docs/76 item 17).
-		err = s.registry.CheckSubscribe(id)
-	} else if errors.Is(err, hub.ErrNotFound) {
+	err := s.locateHomeBroadcast(demandCtx, id)
+	if errors.Is(err, hub.ErrNotFound) && s.edgeManager() == nil {
 		// A linked R74 PoP relay: a local miss may be a home broadcast,
 		// pulled over the downlink (docs/76 item 23). Home's 404 is ours.
 		if popErr := s.ensurePopDownlink(r.Context(), id); popErr == nil {
@@ -1795,6 +1774,27 @@ func (s *Server) locateSubscribeBroadcast(r *http.Request, id string, demandCtx 
 		}
 	}
 	return err
+}
+
+// locateHomeBroadcast is the lookup /subscribe and /pop/subscribe share. On a
+// local miss it tries the cluster's edge pull, or a single-pod home's PoP
+// reservation (docs/76 item 17); one that produced the hub is followed by a
+// re-check.
+func (s *Server) locateHomeBroadcast(demandCtx context.Context, id string) error {
+	err := s.registry.CheckSubscribe(id)
+	if !errors.Is(err, hub.ErrNotFound) {
+		return err
+	}
+	if edges := s.edgeManager(); edges != nil {
+		// Its origin may be another pod: demand-create the edge pull (it
+		// creates the local hub on attach).
+		if edges.EnsureEdge(demandCtx, id) != nil {
+			return err
+		}
+	} else if !s.popWaitSinglePod(demandCtx, id) {
+		return err
+	}
+	return s.registry.CheckSubscribe(id)
 }
 
 // refuseSubscribe answers a subscribe locateSubscribeBroadcast refused: 404
@@ -1896,22 +1896,19 @@ func (s *Server) attachSubscriber(r *http.Request, req subscribeRequest, sess *w
 	if hub.ValidOwnerToken(req.ownerParam) {
 		owner = req.ownerParam
 	}
-	switch {
-	case req.isStripeLeg:
-		// A datagram leg is a plain datagram subscriber with a per-leg share
-		// filter, a DVR leg a DVR subscriber over its GOP residue (docs/91
-		// D3); either way its parity prefix matches the primary's
-		// negotiation so the parity share composes unchanged.
-		return s.registry.SubscribeStripeLeg(req.id, adapter, req.stripeLeg, req.parityServed)
-	case req.mode == wire.DeliveryDVR:
-		// The owner lets a DVR primary stripe and reaps its legs with it
-		// (docs/91 D7).
-		return s.registry.SubscribeDVR(req.id, adapter, req.bufferMs, req.parityServed, owner)
-	case req.mode == wire.DeliveryReliable:
-		return s.registry.SubscribeReliable(req.id, adapter, req.parityServed)
-	default:
-		return s.registry.SubscribeParity(req.id, adapter, req.parityServed, owner)
+	sp := hub.SubscribeSpec{ParityRequested: req.parityRequested, ParityServed: req.parityServed}
+	if req.isStripeLeg {
+		// Its parity prefix matches the primary's negotiation, so the parity
+		// share composes unchanged.
+		sp.Stripe = &req.stripeLeg
+	} else {
+		sp.Mode, sp.BufferMs = req.mode, req.bufferMs
+		if req.mode != wire.DeliveryReliable {
+			// Only a datagram or DVR primary can stripe (docs/91 OD4).
+			sp.Owner = owner
+		}
 	}
+	return s.registry.Subscribe(req.id, adapter, sp)
 }
 
 // refuseAttachedSubscriber closes an upgraded session attachSubscriber
@@ -2014,6 +2011,12 @@ func (s *Server) serveViewer(r *http.Request, sess *webtransport.Session, req su
 	// Same endpoint advertisement as the publish route.
 	s.sendSessionTelemetry(sess.Context(), sess, req.id, wire.TelemetryRoleViewer, sub.SetTelemetrySession, log)
 	s.sendSessionNotices(sess, r, kindSubscribe)
+	if s.reports != nil {
+		// R100 (docs/103 D4): this viewer may report the stream it watches.
+		// Its own logger: the session's names the viewer's address, and no
+		// report line may (docs/103 §6).
+		go s.acceptReports(sess, req.id, peerSource(r).addr, s.log.With("route", "subscribe-report", "broadcast_key", s.broadcastKey(req.id)))
+	}
 
 	log.Info("subscriber session started")
 	tsLimiter := newTimeSyncLimiter()
@@ -2135,7 +2138,7 @@ func (s *Server) handleInternalSubscribe(w http.ResponseWriter, r *http.Request)
 
 	// No close notice: the edge client reads every uni stream here as a
 	// keyframe, and it reads close codes itself (it is Go, not Chrome).
-	sub, err := s.registry.SubscribeInternal(normID, &webtransportSessionAdapter{Session: sess})
+	sub, err := s.registry.Subscribe(normID, &webtransportSessionAdapter{Session: sess}, hub.SubscribeSpec{Internal: true})
 	if err != nil {
 		// The hub vanished between the fence and now (GC race): 4000 tells
 		// the edge the broadcast is over (its own lease watch will agree).
@@ -2148,7 +2151,7 @@ func (s *Server) handleInternalSubscribe(w http.ResponseWriter, r *http.Request)
 	s.metrics.Connection("internal", metrics.OutcomeAccepted)
 	log := s.log.With("remote", sess.RemoteAddr(), "route", "internal", "broadcast_id", normID)
 	log.Info("edge session attached")
-	s.runEdgeSession(r, sess, sub, log)
+	s.serveRelayPeer(r, sess, sub, "edge session ended", log)
 }
 
 // authoriseInternalSubscribe runs the internal route's gates, in this
@@ -2202,24 +2205,25 @@ func (s *Server) authoriseInternalSubscribe(w http.ResponseWriter, r *http.Reque
 	return normID, true
 }
 
-// runEdgeSession serves an attached edge pod's datagrams until its session
-// ends.
-func (s *Server) runEdgeSession(r *http.Request, sess *webtransport.Session, sub *hub.Subscriber, log *slog.Logger) {
+// serveRelayPeer serves the datagrams of an attached relay (an edge pod, or a
+// PoP's downlink leg) until its session ends, logged as ended.
+func (s *Server) serveRelayPeer(r *http.Request, sess *webtransport.Session, sub *hub.Subscriber, ended string, log *slog.Logger) {
 	tsLimiter := newTimeSyncLimiter()
 	for {
 		dgram, err := sess.ReceiveDatagram(r.Context())
 		if err != nil {
-			log.Info("edge session ended", "reason", sessionEndReason(r.Context(), err), "dropped", sub.Dropped())
+			log.Info(ended, "reason", sessionEndReason(r.Context(), err), "dropped", sub.Dropped())
 			return
 		}
-		// The edge's TimeSync pings (per-hop ClockMapping rewrite) are
+		// The peer's TimeSync pings (per-hop ClockMapping rewrite) are
 		// answered against THIS pod's clock, exactly like a viewer's.
 		if maybeAnswerTimeSync(sess, dgram, tsLimiter) {
 			continue
 		}
-		// The only route that accepts a client-sent ViewerCount: the peer is
-		// a PSK-authenticated, generation-fenced edge. The count pump sums it
-		// into the origin's global total.
+		// Only these routes accept a client-sent ViewerCount: the peer is a
+		// PSK-authenticated, generation-fenced edge, or a PoP with its
+		// credential (docs/76 item 25). The count pump sums it into the
+		// origin's global total.
 		if len(dgram) == wire.ViewerCountSize && dgram[1] == wire.TypeViewerCount {
 			if count, err := wire.ParseViewerCount(dgram); err == nil {
 				sub.RecordDownstreamViewers(count)

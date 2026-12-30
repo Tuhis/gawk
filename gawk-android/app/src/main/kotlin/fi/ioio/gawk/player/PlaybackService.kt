@@ -30,10 +30,6 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "gawk"
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Watching", NotificationManager.IMPORTANCE_LOW))
@@ -81,7 +77,6 @@ class PlaybackService : Service() {
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 2
         private const val EXTRA_TITLE = "title"
-        private const val ACTION_STOP = "fi.ioio.gawk.playback.STOP"
 
         private val owners = java.util.concurrent.atomic.AtomicInteger()
 

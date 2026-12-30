@@ -18,10 +18,6 @@ final class PathMonitor: @unchecked Sendable {
         monitor.start(queue: queue)
     }
 
-    func stop() {
-        monitor.cancel()
-    }
-
     /// Whether the current path is expensive (cellular or a hotspot).
     var isExpensive: Bool {
         lock.withLock { last?.isExpensive ?? false }

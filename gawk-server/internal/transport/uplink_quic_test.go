@@ -392,9 +392,9 @@ func TestUplinkFirstGopIsNotFlowControlBlocked(t *testing.T) {
 // the measured number is recorded in docs/75 §8 RU1.
 //
 // Deliberately not t.Parallel: it waits for the held bytes to stay flat for
-// 2 s inside a 30 s budget, and with other tests competing for the CPU under
-// -race the trickle never settles (failed "held bytes never settled" in a
-// parallel `go test -race ./...`, 2026-11-01; ~11 s serial, ~24 s parallel).
+// 2 s, and with other tests competing for the CPU under -race that took more
+// than its budget, then 30 s (failed "held bytes never settled" in a parallel
+// `go test -race ./...`, 2026-11-01; ~11 s serial, ~24 s parallel).
 func TestUplinkHostilePublisherHoleIsBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes until flow control stops a hostile publisher")
@@ -514,8 +514,15 @@ func holdHostileHoles(t *testing.T, write func(car *webtransport.SendStream)) ho
 	// Wait until the publisher can push no more: the held bytes stop growing.
 	var held int64
 	stableSince := time.Now()
-	deadline := time.Now().Add(30 * time.Second)
+	// How long that takes is the machine's speed (seconds alone, half a
+	// minute beside other test processes), so the budget is only there to end
+	// a trickle that never stops. A publisher the window does not hold is
+	// caught by the size, at once.
+	deadline := time.Now().Add(2 * time.Minute)
 	for time.Since(stableSince) < 2*time.Second {
+		if held > quicDefaultMaxConnectionWindow {
+			break // reported below
+		}
 		if time.Now().After(deadline) {
 			t.Fatalf("held bytes never settled (last %d)", held)
 		}

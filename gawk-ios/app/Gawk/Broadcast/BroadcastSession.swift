@@ -82,6 +82,9 @@ final class BroadcastSession {
     private(set) var quality: Quality?
     /// Where frames went and the upload rate, sampled once a second (K4).
     private(set) var counters: BroadcastCounters?
+    /// The broadcast goes on without sound (docs/67 D11: audio never fails
+    /// a broadcast, so the live screen says it instead).
+    private(set) var soundLost = false
     /// The last broadcast's numbers, for the summary card (B4, K5).
     private(set) var summary: BroadcastSummary?
     /// The last broadcast's code, which viewers keep for the relay's grace.
@@ -238,6 +241,7 @@ final class BroadcastSession {
         localRelayInfo = nil
         liveSince = nil
         counters = nil
+        soundLost = false
         tracker = SummaryTracker()
         self.quality = quality
         phase = .connecting
@@ -479,6 +483,7 @@ final class BroadcastSession {
                 guard let self, let b = self.broadcaster else { return }
                 let c = b.counters()
                 self.counters = c
+                self.applyAudio(b.audioState())
                 if case .live = self.phase, c.uploadAvailable {
                     self.tracker.upload(bps: c.uploadBps)
                 }
@@ -490,6 +495,13 @@ final class BroadcastSession {
                 if let offer = b.takeLocalRelayOffer() { self.onLiveOffer?(offer) }
             }
         }
+    }
+
+    /// The core's audio state. "off" is a pipeline that isn't up yet, or one
+    /// being replaced (a quality change): not lost sound.
+    func applyAudio(_ state: String) {
+        let lost = state == "error" || state == "unavailable"
+        if lost != soundLost { soundLost = lost }
     }
 
     func setViewers(_ n: UInt32) {

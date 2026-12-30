@@ -8,6 +8,7 @@ package publisher_test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -227,8 +228,8 @@ func TestRoomStaticAttachSecretAgainstRealRelay(t *testing.T) {
 
 	select {
 	case err := <-roomErrs:
-		re, ok := publisher.AsRoomError(err)
-		if !ok {
+		var re *publisher.RoomError
+		if !errors.As(err, &re) {
 			t.Fatalf("room error %T (%v), want *RoomError", err, err)
 		}
 		if re.Status != http.StatusForbidden {

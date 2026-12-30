@@ -266,29 +266,6 @@ func TestStaticRelayAddrsOverrideTheHeadlessService(t *testing.T) {
 	}
 }
 
-// CORS is for the SPLIT-ORIGIN deployment only (D1). The same-origin default
-// must add no cross-origin surface at all.
-func TestCORSOriginsAreOptIn(t *testing.T) {
-	c, err := parseFlags([]string{"-telemetry-key", key64}, noEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(c.corsOrigins) != 0 {
-		t.Errorf("corsOrigins = %v by default, want none", c.corsOrigins)
-	}
-
-	c, err = parseFlags([]string{
-		"-telemetry-key", key64,
-		"-cors-origin", "https://gawk.example, http://127.0.0.1:4173",
-	}, noEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(c.corsOrigins) != 2 || c.corsOrigins[0] != "https://gawk.example" {
-		t.Errorf("corsOrigins = %v", c.corsOrigins)
-	}
-}
-
 // A fixed housekeeping ticker would silently dominate any shorter
 // -session-idle, making the knob appear to do nothing.
 func TestSweepIntervalFollowsTheIdleTimeout(t *testing.T) {
