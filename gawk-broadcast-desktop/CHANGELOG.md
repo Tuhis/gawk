@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.26.2](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.26.1...gawk-broadcast-desktop/v2.26.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **desktop:** ignore a late result from an earlier start ([#1197](https://github.com/Tuhis/gawk/issues/1197)) ([6473e40](https://github.com/Tuhis/gawk/commit/6473e40afbac9a4d31eb859d0bd001e522ec69a4))
+* **desktop:** keep the AMD and Intel encoder within the upload cap ([#1196](https://github.com/Tuhis/gawk/issues/1196)) ([bdaaf6e](https://github.com/Tuhis/gawk/commit/bdaaf6e8f0b48a3afa6aee05e37ac5aa503740df))
+
 ## [2.26.1](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.26.0...gawk-broadcast-desktop/v2.26.1) (2026-12-30)
 
 

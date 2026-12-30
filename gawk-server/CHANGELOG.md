@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.52.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.51.1...gawk-server/v0.52.0) (2026-12-30)
+
+
+### Features
+
+* **relay:** remove the room creation secret (-room-create-secret) ([#1206](https://github.com/Tuhis/gawk/issues/1206)) ([dd76fe3](https://github.com/Tuhis/gawk/commit/dd76fe341ff9efa4cd0ff11df23722ce4f327547))
+
 ## [0.51.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.51.0...gawk-server/v0.51.1) (2026-12-30)
 
 
