@@ -2233,6 +2233,13 @@ async function roomsPass({ relayUrl, certHash, opsUrl }) {
   }
 }
 
+// A button in the room's footer, pressed by keyboard. The footer fades, and
+// stops taking clicks, while the pointer is still: on a slow machine that
+// happens between the pointer move that brings it back and the click.
+async function pressFooter(page, name) {
+  await page.getByRole('button', { name, exact: true }).press('Enter');
+}
+
 // Counts the page's room sessions: a secret given inside the room must not
 // cost a second one. The peek before a join (/room/<code>/peek) is not one.
 async function countRoomDials(page) {
@@ -2340,8 +2347,7 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     // (a reload must not detach — docs/44 §4.4), so a leave that only closed
     // the control session left the stream playing to everyone in the room.
     // The footer fades after the idle period; a pointer move brings it back.
-    await page.mouse.move(400, 300);
-    await page.getByRole('button', { name: 'Leave', exact: true }).click();
+    await pressFooter(page, 'Leave');
     await pollFor(
       async () => {
         const { rooms } = await relayRooms(opsUrl);
@@ -2358,8 +2364,7 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     writeFileSync(join(OUT, 'rooms-gated-left.png'), await page.screenshot());
     // Ended here, not by the browser closing: a close the relay never hears
     // leaves the broadcast up until the idle timeout, into the next pass.
-    await page.mouse.move(400, 300);
-    await page.getByRole('button', { name: 'Stop streaming' }).click();
+    await pressFooter(page, 'Stop streaming');
     await pollFor(async () => (await relayRooms(opsUrl)).active.length === 0, 10_000, 200, 'Stop to end the broadcast');
   } finally {
     await browser.close();
@@ -2420,12 +2425,11 @@ async function roomsGatedStartPass({ relayUrl, certHash, opsUrl }) {
     await assertOneRoomDial(page, 'by the time the stream is live');
     await page.mouse.move(400, 300);
     writeFileSync(join(OUT, 'rooms-gated-start-live.png'), await page.screenshot());
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await pressFooter(page, 'Settings');
     await page.getByRole('dialog', { name: 'Settings' }).waitFor({ state: 'visible', timeout: 5_000 });
     writeFileSync(join(OUT, 'rooms-gated-start-settings.png'), await page.screenshot());
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
-    await page.mouse.move(420, 320);
-    await page.getByRole('button', { name: 'Stop streaming' }).click();
+    await pressFooter(page, 'Stop streaming');
     await pollFor(
       async () => {
         const { rooms, active } = await relayRooms(opsUrl);
