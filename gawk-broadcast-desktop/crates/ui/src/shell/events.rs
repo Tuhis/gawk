@@ -34,7 +34,11 @@ pub(super) fn pump_messages(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
 
 pub(super) fn handle_message(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, msg: ShellMsg) {
     match msg {
-        ShellMsg::Started { session, media } => {
+        ShellMsg::Started {
+            start,
+            session,
+            media,
+        } => {
             let mut sh = shell.borrow_mut();
             // The engine-event forwarder runs while Pipeline::build is still
             // working, so an Ended (e.g. a 4004 supersede during the
@@ -42,10 +46,9 @@ pub(super) fn handle_message(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, msg: S
             // ending already ran end_broadcast; a late Started must not
             // resurrect the dead session as "Live" — the run loop's single
             // Ended has been spent, so nothing would ever flip the UI back.
-            if sh.state != UiState::Starting {
-                log::warn!(
-                    "pipeline came up after the session already ended; discarding it (state is no longer Starting)"
-                );
+            // Nor may it pass for a newer start that is still going.
+            if start != sh.start_gen || sh.state != UiState::Starting {
+                log::warn!("pipeline came up after its session already ended; discarding it");
                 media.shutdown();
                 sh.rt.spawn(async move { session.stop().await });
                 return;
@@ -73,8 +76,14 @@ pub(super) fn handle_message(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, msg: S
             ui.set_busy(true);
             notify("Broadcast started", &body, false);
         }
-        ShellMsg::StartFailed(f) => {
+        ShellMsg::StartFailed { start, failure: f } => {
             let mut sh = shell.borrow_mut();
+            // Its session's ending was already shown, and another start is
+            // the current one.
+            if start != sh.start_gen {
+                log::warn!("an earlier start failed after a newer one began; ignoring it");
+                return;
+            }
             sh.state = UiState::Idle;
             sh.session = None;
             let app_url = sh.cfg.resolve_app_url();

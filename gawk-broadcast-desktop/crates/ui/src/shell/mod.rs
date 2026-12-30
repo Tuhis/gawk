@@ -103,11 +103,17 @@ enum UiState {
 
 /// Everything background threads report back to the UI.
 enum ShellMsg {
+    /// The start `start` has its session and media.
     Started {
+        start: u64,
         session: Arc<Session>,
         media: Box<dyn Media>,
     },
-    StartFailed(StartFailure),
+    /// It could not get them.
+    StartFailed {
+        start: u64,
+        failure: StartFailure,
+    },
     /// A resume from pause or a quick restart built its new media, for the
     /// build generation `build`.
     Restarted {
@@ -312,6 +318,10 @@ pub struct Shell {
     /// and by every start and end, so a build finishing for a broadcast
     /// that moved on is recognised and dropped (review of #423).
     build_gen: u64,
+    /// Which start is current: bumped by every start and by nothing else.
+    /// Not `build_gen`: a start that fails stops its session first, so its
+    /// `Ended` can come before its `StartFailed`, whose reason must still show.
+    start_gen: u64,
     /// The status the relay refused this broadcast's last reclaim with.
     reclaim_refused: Option<u16>,
     /// Window fit and your size (R64, docs/66 D8–D13).
@@ -466,6 +476,7 @@ fn build_shell(
         foreign_telemetry: false,
         session_screens: false,
         build_gen: 0,
+        start_gen: 0,
         reclaim_refused: None,
         fit,
         position,
