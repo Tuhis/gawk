@@ -328,8 +328,9 @@ impl AudioPart {
                 }
                 Notice::Event(Event::Links { .. }) => *zero = None,
                 Notice::Fatal(e) => {
-                    // The control plane died: the sink went with its
-                    // connection, so this app's audio has stopped. Video
+                    // The control plane lost PipeWire (the only error that
+                    // ends it): the sink went with its connection, so this
+                    // app's audio has stopped. Video
                     // does not notice; the switch still works (it
                     // re-captures the system cascade).
                     log::warn!(

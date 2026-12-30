@@ -12,7 +12,7 @@ mod support;
 use gawk_audio::pwctl::{Notice, PwCtl};
 use gawk_audio::pwgraph::Event;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::pwtest::{SETTLE, daemon, wait_for, wait_until};
 
 fn apps_seen(ctl: &PwCtl, binary: &str) -> bool {
@@ -107,6 +107,44 @@ fn links_follow_stream_churn_and_zero_is_reported() {
     let _again = d.emitter("churn-game", 330, 2);
     wait_for("re-linked after the restart", || d.links_into(sink.id) >= 2);
     ctl.stop();
+}
+
+/// Other programs connect and leave all the time, sometimes before the plane
+/// has let go of what it bound. The daemon then answers the late destroy with
+/// "unknown resource" on the core, which must not end the plane (CI,
+/// 2026-12-30: `start` failed that way).
+#[test]
+fn clients_that_come_and_go_do_not_end_the_plane() {
+    let Some((_d, _g)) = daemon() else { return };
+    let ctl = PwCtl::start().expect("control plane");
+    let until = Instant::now() + Duration::from_secs(3);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while Instant::now() < until {
+                    PwCtl::start()
+                        .expect("a control plane amid the churn")
+                        .stop();
+                }
+            });
+        }
+    });
+    ctl.capture(None).expect("the first plane is still alive");
+    ctl.stop();
+}
+
+/// The other side of the rule above: losing the connection does end it.
+#[test]
+fn a_lost_connection_ends_the_plane() {
+    let Some((d, _g)) = daemon() else { return };
+    let ctl = PwCtl::start().expect("control plane");
+    d.disconnect_client(std::process::id());
+    let mut fatal = false;
+    wait_for("the lost connection to be reported", || {
+        fatal |= ctl.drain().iter().any(|n| matches!(n, Notice::Fatal(_)));
+        fatal
+    });
+    assert!(ctl.capture(None).is_err());
 }
 
 /// docs/39 F2 and F4: another app, then whole-system audio, re-link into

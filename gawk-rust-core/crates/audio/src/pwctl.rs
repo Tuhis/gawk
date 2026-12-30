@@ -23,6 +23,7 @@ use pw::proxy::ProxyT;
 use pw::types::ObjectType;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::io::{Error, ErrorKind};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -49,7 +50,7 @@ enum Request {
 pub enum Notice {
     /// Registry state as the controller reports it.
     Event(Event),
-    /// The loop or the daemon connection died: audio degrades per D6.
+    /// The loop failed or the daemon connection is lost: audio degrades per D6.
     Fatal(String),
 }
 
@@ -362,7 +363,15 @@ fn run(
             .error(move |id, _seq, res, message| {
                 let text = format!("PipeWire error {res}: {message}");
                 if id == pw::core::PW_ID_CORE {
-                    *fatal.fatal.borrow_mut() = Some(text);
+                    // Only a lost connection ends the plane, as in PipeWire's
+                    // own tools. The core also answers a destroy that crossed
+                    // the object's own removal ("unknown resource"), which
+                    // any program that leaves can cause.
+                    if Error::from_raw_os_error(-res).kind() == ErrorKind::BrokenPipe {
+                        *fatal.fatal.borrow_mut() = Some(text);
+                    } else {
+                        log::debug!("{text}");
+                    }
                 } else {
                     // A per-object failure — a refused link, most often. It
                     // must not end the plane; the controller drops that

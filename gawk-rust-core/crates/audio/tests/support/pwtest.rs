@@ -379,6 +379,22 @@ impl Daemon {
             .collect()
     }
 
+    /// Makes the daemon drop every connection the process `pid` has.
+    pub fn disconnect_client(&self, pid: u32) {
+        for o in self.dump() {
+            let p = &o["info"]["props"]["pipewire.sec.pid"];
+            if o["type"] == "PipeWire:Interface:Client" && p.as_u64() == Some(pid.into()) {
+                let id = o["id"].to_string();
+                assert!(
+                    self.cmd("pw-cli", &["destroy", &id])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+        }
+    }
+
     /// The playing side of `binary`: its output streams, any state.
     fn streams_of(&self, binary: &str) -> Vec<Node> {
         self.nodes()

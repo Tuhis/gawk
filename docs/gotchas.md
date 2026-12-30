@@ -1917,6 +1917,11 @@ entries still describe code `gawk-pubsim` runs (now
   linked to it get no samples. gawk only captures, so this is a hazard for
   test players: wait until the node is `running`, and replace one that never
   gets there (`emitter` in `gawk-rust-core/crates/audio/tests/support/pwtest.rs`).
+- **A PipeWire core error is not always a lost connection.** The daemon also
+  reports small things there: destroying an object it has already removed gets
+  `-2: unknown resource N op:7`, which any program that connects and leaves
+  quickly can cause. Only `EPIPE` means the connection is gone; PipeWire's own
+  tools give up on nothing else (`pwctl.rs`).
 - **Pin the pipeline's clock.** `pipewiresrc` provides a clock of its own,
   and a pipeline picks the most upstream provider. `use_clock` with the
   system clock in its monotonic mode is what makes GStreamer's time the
