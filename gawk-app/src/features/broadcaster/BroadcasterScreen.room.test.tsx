@@ -1046,6 +1046,46 @@ describe('Start a stream opens a room by default', () => {
       }
     });
 
+    it('another room’s roster does not say the stream left the first', async () => {
+      sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+      render(<BroadcasterScreen />);
+      start();
+      await waitFor(() => expect(roomSessions).toHaveLength(1));
+      act(() => roomSessions[0].cbs.onState({ ...mintedState(), code: 'ZZ2CD3' }));
+      act(() => roomSessions[0].cbs.onReconnecting({ attempt: 1 }));
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(screen.queryByTestId('room-tile')).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'YY2CD3' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
+      await waitFor(() => expect(roomSessions).toHaveLength(2));
+      act(() => roomSessions[1].cbs.onState({ ...mintedState(), code: 'YY2CD3', attachments: [] }));
+      act(captureEnds);
+      await screen.findByRole('button', { name: /start a stream/i });
+      expect(await reclaimedByNextStart()).toBeUndefined();
+    });
+
+    it('a start whose old ID was refused holds no room choice', async () => {
+      await endInFriendsRoom(captureEnds);
+      scripts.push(async () => {
+        throw new BroadcastStartError('connect', new Error('opening handshake failed'));
+      });
+      let goLiveNow = () => {};
+      scripts.push(async (cbs) => {
+        await new Promise<void>((resolve) => {
+          goLiveNow = resolve;
+        });
+        cbs.onSourceStream(fakeStream);
+      });
+      fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].reclaimed).toBe('AB2CD3');
+      await waitFor(() => expect(created).toHaveLength(3));
+      expect(created[2].reclaimed).toBeUndefined();
+      expect(await screen.findByRole('button', { name: 'Don’t join the room' })).toBeTruthy();
+      await act(async () => goLiveNow());
+    });
+
     it('a start going back to the room holds the room choice until it is live', async () => {
       await endInFriendsRoom(captureEnds);
       let goLiveNow = () => {};

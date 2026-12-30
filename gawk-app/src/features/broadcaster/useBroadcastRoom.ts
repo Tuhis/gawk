@@ -124,19 +124,29 @@ export function useBroadcastRoomState(linkNickname: string | null) {
     setRoomDraft(code);
     setRoomChoice('join');
   }, []);
+  // The start under way keeps an ID the relay holds in a room, so it can only
+  // go there: the room choice waits until it is live.
+  const [boundToRoom, setBoundToRoom] = useState(false);
   // The room the relay has the broadcast in, as its own roster last said:
   // being in the room's view is not it (a Detach, a removal, a leave the
-  // relay never heard). It belongs to one broadcast ID.
+  // relay never heard). A room speaks only for itself, and what is held
+  // belongs to one broadcast ID.
   const followHeldRoom = useCallback((broadcastId: string) => {
     const unsubscribe = useRoomStore.subscribe((s) => {
       if (!roomTargetRef.current || !s.snapshot) return;
       const listed = s.status !== 'ended' && s.snapshot.attachments.some((a) => a.broadcastId === broadcastId);
       if (listed) heldRoomRef.current = s.snapshot.code;
-      else if (s.status === 'joined' || s.status === 'ended') heldRoomRef.current = null;
+      else if (
+        (s.status === 'joined' || s.status === 'ended') &&
+        heldRoomRef.current?.toLowerCase() === s.snapshot.code.toLowerCase()
+      ) {
+        heldRoomRef.current = null;
+      }
     });
     return () => {
       unsubscribe();
       heldRoomRef.current = null;
+      setBoundToRoom(false);
     };
   }, []);
   // Whether the next start may take its old ID back. The relay may still hold
@@ -151,8 +161,6 @@ export function useBroadcastRoomState(linkNickname: string | null) {
   useLayoutEffect(() => {
     idFitsRoomRef.current = idFitsRoom;
   });
-  // Such a start is bound to that room: the choice waits until it is live.
-  const [boundToRoom, setBoundToRoom] = useState(false);
   const mayReclaim = useCallback(() => {
     const fits = idFitsRoomRef.current();
     setBoundToRoom(fits && heldRoomRef.current !== null);
