@@ -92,7 +92,7 @@ review should not "fix" back to the recommendation.
 | OD22 | How does a third-party server's terms get linked? | **The relay advertises a terms URL**, a new `-terms-url` knob in an appended `RelayIdentity` field. |
 | OD23 | How often does an unacknowledged incident re-page? | **Every hour** (`-report-repage`, default `1h`). |
 | OD24 | How long does a block last? | **Until the user unblocks; never pruned.** Listed in Settings › Blocked, and on the web on a Blocked page. |
-| OD25 | Which contact does the web show? | **The deployment's own `operatorContact`**: landing footer, terms page, Report and Block sheets. Nothing when unset. |
+| OD25 | Which contact does the web show? | **The deployment's own `operatorContact`**: terms page, Report and Block sheets. Nothing when unset. *(It was in the landing footer too until 2026-12-30, when the owner removed it there.)* |
 | OD26 | What form do the native "app terms" take? | **Short bundled community rules** (about one screen), versioned, re-asked when the version changes. The App Store listing keeps Apple's standard EULA. |
 | OD27 | How long are reports kept? | **Everything is kept**: incident rows, notes, reporter nicknames and hashes. *Not the recommendation* (notes and nicknames cleared after 90 days). §6 records the GDPR exposure this keeps. |
 | OD28 | What can the operator do about a reported person who has no broadcast (voice only, nickname only, a camera viewer)? | **Remove from room, or Remove and ban** (an IP ban). The relay hands the participant's address to `gawk-admin` only on an ops route, for the ban; it is never stored with the report. |
@@ -125,7 +125,7 @@ revise them in place.
 | D19 | **Report is offered only where the session's `RelayIdentity` has `RelayNoticeReports`.** No identity, or no bit, means no Report entry. Block and Contact don't depend on the server. | OD3. |
 | D20 | **The native agreement is the community rules**, a bundled, versioned text (§5.7) in `gawk-client`, so iOS and Android show the same words. The sheet comes up before the first stream, room, call or broadcast, and again when `COMMUNITY_RULES_VERSION` changes. Declining returns to where the user was. The acceptance is a local record of the version, not sent anywhere. | OD18, OD19, OD20, OD26; the docs/29 no-identity model. |
 | D21 | **A server's page shows its terms link** when its identity carries `termsUrl`, beside the host and never in place of it (docs/40 F6). The URL must be `https:`; anything else is dropped as a malformed field without failing the identity. The iOS Settings "Terms of use" row becomes "Community rules" (in-app) plus the selected server's terms when it has some. | OD19, OD22. The terms URL is attacker-influenced like the server name. |
-| D22 | **The app contact is a constant in `gawk-client`** (`APP_CONTACT = "info@tuhismedia.fi"`), shown as a mailto in Settings › About and on the Report and Block sheets. On the web, `operatorContact` from the deployment's runtime config is shown in the same places and the landing footer, and nowhere when unset. | OD17, OD21, OD25. One constant for both native apps; the web is per deployment. |
+| D22 | **The app contact is a constant in `gawk-client`** (`APP_CONTACT = "info@tuhismedia.fi"`), shown as a mailto in Settings › About and on the Report and Block sheets. On the web, `operatorContact` from the deployment's runtime config is shown on the terms page and the Report and Block sheets, and nowhere when unset. | OD17, OD21, OD25. One constant for both native apps; the web is per deployment. |
 
 ## 4. Where it plugs in (grounded 2026-12-23)
 
@@ -307,7 +307,7 @@ caveat applies):
   `info@tuhismedia.fi`) and **Community rules** (in-app); each server's page
   gains **Terms** when its identity carries `termsUrl`. Android gains the
   About section it lacks.
-- **Web**: the landing footer, the terms page and the sheets show the
+- **Web**: the terms page and the sheets show the
   deployment's `operatorContact` (OD25). The bundled terms (`BundledTerms.tsx`
   §6) gain the zero-tolerance clause of §5.7 and a paragraph on Report and
   Block, and the bundled terms version moves, so broadcasters acknowledge
@@ -395,7 +395,7 @@ R92's doc takes this up; nothing here waits for it.
 | **RB5** | `gawk-client`: identity parsing of the new bit and field, the report call on both session kinds, the block store and matching (D17, D18), the community rules text and version, `APP_CONTACT`; UniFFI for both apps | Rust tests for matching (a blocked participant's camera and voice entries, a resumed broadcast ID still blocked, a new one not), the store's persistence, and Report's absence without the bit; a `gawk-client` test against a real relay sends a room report and a standalone report and gets `RoomEventReportAck` and `TypeReportAck` |
 | **RB6** | iOS: Report and Block sheets and entry points, Settings › Blocked, Contact, Community rules, server terms links, the agreement before first watch or broadcast, per-speaker voice mute for blocked people | XCUITests for each sheet, the agreement (shown once; again on a version change; Not now keeps the user out), Report absent on an identity without the bit; accessibility audit passes |
 | **RB7** | Android: the same as RB6, and the About section | Compose UI tests matching RB6's list |
-| **RB8** | Web: Report and Block in the room view, People and the standalone player; `#/blocked`; contact in the footer, terms page and sheets; the bundled terms clause, paragraph and version | vitest component tests matching RB6's list; the terms version change re-prompts a broadcaster |
+| **RB8** | Web: Report and Block in the room view, People and the standalone player; `#/blocked`; contact on the terms page and sheets; the bundled terms clause, paragraph and version | vitest component tests matching RB6's list; the terms version change re-prompts a broadcaster |
 | **RB9** | e2e: a `--reports` step in `e2e/run.mjs` (relay, `gawk-admin`, a webhook sink, two browsers) and its `e2e-cluster` counterpart with the reported person on a non-home pod | A stream report and a person report each produce one `report.received` at the sink with no address in the body; a second reporter updates the count without a second delivery; Remove and ban ends the person's session and refuses their rejoin with 451; Block in the second browser unsubscribes the stream (`/statusz` subscribers drop) |
 | **RB10** | Owner pass and App Review: the three apps on the reference deployment, the App Review notes (where Report, Block, Contact and the rules are; a demo room code), the submission | The review outcome recorded in §10; a rejection on OD3, OD10 or OD15 goes back to the owner; the App Store label for report notes decided first (*added 2026-12-23 by R101*, [docs/104](104-privacy-policy.md) §6) |
 

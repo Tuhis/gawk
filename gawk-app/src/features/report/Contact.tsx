@@ -11,7 +11,7 @@ function mailto(contact: string): string | null {
   return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(contact) ? `mailto:${contact}` : null;
 }
 
-export function ContactLink({ contact }: { contact: string }) {
+function ContactLink({ contact }: { contact: string }) {
   const href = mailto(contact);
   return href ? <a href={href}>{contact}</a> : <span>{contact}</span>;
 }
