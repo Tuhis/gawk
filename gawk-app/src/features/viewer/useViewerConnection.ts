@@ -151,6 +151,9 @@ export interface ViewerConnectionState {
   // nothing (from here indistinguishable from a relay without telemetry).
   telemetrySessionId: string | null;
   presentation: PresentationState;
+  // Copies of the presented frames for a room's merged picture, at most `fps`
+  // a second (0 stops them). None on the main-thread pipeline.
+  setFrameTap: (fps: number, onFrame: ((frame: VideoFrame) => void) | null) => void;
   audio: AudioState;
   // R100 (docs/103 D3, D19): the relay's identity on this session, null
   // until (and unless) the relay sends one. Report is offered only when it
@@ -962,6 +965,10 @@ export function useViewerConnection(
     controllerRef.current?.armPresentation();
   }, []);
 
+  const setFrameTap = useCallback((fps: number, onFrame: ((frame: VideoFrame) => void) | null) => {
+    controllerRef.current?.setFrameTap(fps, onFrame);
+  }, []);
+
   const disarmPresentation = useCallback(() => {
     controllerRef.current?.disarmPresentation();
   }, []);
@@ -996,6 +1003,7 @@ export function useViewerConnection(
       disarm: disarmPresentation,
       setSegmentSink,
     },
+    setFrameTap,
     audio: {
       present: audioPresent,
       muted,

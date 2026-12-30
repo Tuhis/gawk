@@ -4,11 +4,10 @@
 // device, so the page needs no relay and no streams.
 
 import { Fmp4Muxer } from '../../transport/fmp4-muxer';
+import { chunkBytes, descriptionBytes, h264EncoderConfig } from '../room/native/streamMerger';
 import { MsePresenter } from '../viewer/msePresentation';
 
-export const FPS = 30;
-const CLIP_FRAMES = 60;
-const CODECS = ['avc1.640028', 'avc1.4D4028', 'avc1.42E028'];
+const CLIP_SECONDS = 2;
 // Each source's colour: the page reads them back from the merged picture.
 const COLOURS = ['#d02020', '#20a020', '#2040d0', '#c0a020'];
 
@@ -17,6 +16,8 @@ export interface MergeOptions {
   width: number;
   height: number;
   bitrate: number;
+  // The streams' rate and the merged picture's.
+  fps: number;
 }
 
 interface Clip {
@@ -40,32 +41,11 @@ export function mergeBoxes(n: number, width: number, height: number): Box[] {
   return Array.from({ length: n }, (_, i) => ({ x: (i % 2) * w, y: y0 + Math.floor(i / 2) * h, w, h }));
 }
 
-async function encoderConfig(o: { width: number; height: number; bitrate: number }): Promise<VideoEncoderConfig> {
-  for (const codec of CODECS) {
-    const config: VideoEncoderConfig = { codec, width: o.width, height: o.height, bitrate: o.bitrate, framerate: FPS, latencyMode: 'realtime' };
-    try {
-      if ((await VideoEncoder.isConfigSupported(config)).supported) return config;
-    } catch {
-      // try the next profile
-    }
-  }
-  throw new Error('no H.264 encoder here');
-}
-
-function bytes(chunk: EncodedVideoChunk): Uint8Array {
-  const out = new Uint8Array(chunk.byteLength);
-  chunk.copyTo(out);
-  return out;
-}
-
-function describe(d: AllowSharedBufferSource): Uint8Array {
-  return ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength).slice() : new Uint8Array(d as ArrayBuffer).slice();
-}
-
 // Two seconds of 720p in one colour with a sweeping bar and some texture.
-async function makeClip(index: number): Promise<Clip> {
+async function makeClip(index: number, fps: number): Promise<Clip> {
   const width = 1280;
   const height = 720;
+  const frames = CLIP_SECONDS * fps;
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const chunks: Clip['chunks'] = [];
@@ -74,20 +54,20 @@ async function makeClip(index: number): Promise<Clip> {
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       if (meta?.decoderConfig) config = { ...meta.decoderConfig, optimizeForLatency: true };
-      chunks.push({ key: chunk.type === 'key', data: bytes(chunk) });
+      chunks.push({ key: chunk.type === 'key', data: chunkBytes(chunk) });
     },
     error: (e) => (failed = e),
   });
-  encoder.configure(await encoderConfig({ width, height, bitrate: 6_000_000 }));
-  for (let i = 0; i < CLIP_FRAMES; i++) {
+  encoder.configure(await h264EncoderConfig({ width, height, bitrate: 6_000_000, framerate: fps }));
+  for (let i = 0; i < frames; i++) {
     ctx.fillStyle = COLOURS[index];
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#fff';
-    ctx.fillRect((i / CLIP_FRAMES) * width, 0, 24, height);
+    ctx.fillRect((i / frames) * width, 0, 24, height);
     for (let k = 0; k < 200; k++) ctx.fillRect((k * 97 + i * 11) % width, 40 + ((k * 53) % 120), 6, 6);
     ctx.font = '120px sans-serif';
     ctx.fillText(`${index + 1}`, 60, 660);
-    const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), alpha: 'discard' });
+    const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), alpha: 'discard' });
     encoder.encode(frame, { keyFrame: i === 0 });
     frame.close();
   }
@@ -164,7 +144,7 @@ export class MergeProbe {
 
   async start(): Promise<void> {
     const clips: Clip[] = [];
-    for (let i = 0; i < this.o.sources; i++) clips.push(await makeClip(i));
+    for (let i = 0; i < this.o.sources; i++) clips.push(await makeClip(i, this.o.fps));
     if (this.stopped) return;
     const fail = (what: string) => (e: Error) => (this.error ??= `${what}: ${e.message}`);
     this.latest = clips.map(() => null);
@@ -182,18 +162,18 @@ export class MergeProbe {
       return d;
     });
 
-    const config = await encoderConfig(this.o);
+    const config = await h264EncoderConfig({ width: this.o.width, height: this.o.height, bitrate: this.o.bitrate, framerate: this.o.fps });
     if (this.stopped) return;
     this.codec = config.codec;
     const started = new Map<number, number>();
     let extradata: Uint8Array | null = null;
     this.encoder = new VideoEncoder({
       output: (chunk, meta) => {
-        if (meta?.decoderConfig?.description) extradata = describe(meta.decoderConfig.description);
+        if (meta?.decoderConfig?.description) extradata = descriptionBytes(meta.decoderConfig.description);
         const at = started.get(chunk.timestamp);
         started.delete(chunk.timestamp);
         if (at !== undefined) this.encodeMs.push(performance.now() - at);
-        const data = bytes(chunk);
+        const data = chunkBytes(chunk);
         this.encoded++;
         this.encodedBytes += data.length;
         const key = chunk.type === 'key';
@@ -216,6 +196,7 @@ export class MergeProbe {
     this.presenter.attach(this.video);
     this.watchPresented();
 
+    const { fps } = this.o;
     const canvas = new OffscreenCanvas(this.o.width, this.o.height);
     const ctx = canvas.getContext('2d', { alpha: false })!;
     const boxes = mergeBoxes(this.o.sources, this.o.width, this.o.height);
@@ -229,7 +210,7 @@ export class MergeProbe {
       const now = performance.now();
       this.worstGap = Math.max(this.worstGap, now - lastTick);
       lastTick = now;
-      const slot = Math.floor(((now - zero) * FPS) / 1000);
+      const slot = Math.floor(((now - zero) * fps) / 1000);
       if (slot === lastSlot || this.error) return;
       lastSlot = slot;
       // Every source frame is decoded, late ticks included, as a stream's is.
@@ -238,7 +219,7 @@ export class MergeProbe {
           const c = clip.chunks[fed % clip.chunks.length];
           if (this.decoders[i].state !== 'configured') return;
           this.decoders[i].decode(
-            new EncodedVideoChunk({ type: c.key ? 'key' : 'delta', timestamp: Math.round((fed * 1e6) / FPS), data: c.data }),
+            new EncodedVideoChunk({ type: c.key ? 'key' : 'delta', timestamp: Math.round((fed * 1e6) / fps), data: c.data }),
           );
         });
       }

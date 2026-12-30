@@ -9,6 +9,7 @@ import { notePlayhead } from './av-sync';
 import { AAC_CODEC, AacTranscoder } from './audio-transcode';
 import type { DecodedAudioChunk } from './audio-decode';
 import { Fmp4Muxer, type AudioMuxCodec, type Fmp4Segment } from './fmp4-muxer';
+import { FrameFork } from './frame-fork';
 import { installRuntimeConfig } from '../config';
 import { setInterpolationEnabled } from './interpolation';
 import { getPlayoutMode, setPlayoutMode, setViewerDeliveryMode } from './playout';
@@ -62,6 +63,9 @@ let sink: RenderSink | null = null;
 // reconnect without re-arming. Created on 'arm' (gated devices only); until
 // then the frame tap is a null check per frame.
 let muxRequested = false;
+// Copies of the presented frames for a room's merged picture; gated devices
+// only, as it holds the newest frame.
+let frameFork: FrameFork | null = null;
 // Which audio encapsulation the main thread negotiated: 'opus' muxes the
 // audio lane verbatim, 'aac' transcodes the decoded PCM for iOS.
 let muxAudio: AudioMuxCodec | null = null;
@@ -185,6 +189,13 @@ ctx.onmessage = (e: MessageEvent) => {
       installRuntimeConfig(cmd.config);
       muxRequested = Boolean(cmd.presentationMux);
       sink = createRenderSink(cmd.canvas);
+      if (muxRequested) {
+        const fork = new FrameFork((frame) =>
+          ctx.postMessage({ type: 'tappedFrame', frame }, [frame as unknown as Transferable]),
+        );
+        frameFork = fork;
+        sink.setFrameFork?.((frame) => fork.offer(frame));
+      }
       core = new ViewerWorkerCore({
         post,
         renderSink: sink,
@@ -211,6 +222,12 @@ ctx.onmessage = (e: MessageEvent) => {
       transcoder = null;
       muxer = null;
       ctx.postMessage({ type: 'muxDisarmed' });
+      break;
+    case 'frameTap':
+      frameFork?.setRate(cmd.fps);
+      break;
+    case 'frameTaken':
+      frameFork?.taken();
       break;
     case 'start':
       core?.start(cmd);

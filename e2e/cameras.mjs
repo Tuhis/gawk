@@ -242,9 +242,20 @@ async function wake(p) {
   await p.page.mouse.move(420 + wiggle, 310 + wiggle);
 }
 
+// On a slow runner the chrome can fade again before the click lands, and
+// Playwright's own retries never move the pointer: wake it for each try.
 async function press(p, name) {
+  const button = p.page.getByRole('button', { name, exact: true });
+  for (let i = 0; i < 9; i++) {
+    await wake(p);
+    try {
+      return await button.click({ timeout: 3000 });
+    } catch (e) {
+      if (e.name !== 'TimeoutError') throw e;
+    }
+  }
   await wake(p);
-  await p.page.getByRole('button', { name, exact: true }).click();
+  await button.click({ timeout: 3000 });
 }
 
 // The faces on the page that play video: each is one person, named by the

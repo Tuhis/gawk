@@ -10,7 +10,10 @@ import { getDvrBufferMs, getMaxDecoderQueueSize } from '../config';
 const hosts: { post(ev: unknown): void }[] = [];
 const seenAtConstruction: { dvrBufferMs: number; maxDecoderQueueSize: number }[] = [];
 
-vi.mock('./render-sink', () => ({ createRenderSink: () => ({}) }));
+const sinkForks: (((f: unknown) => void) | null)[] = [];
+vi.mock('./render-sink', () => ({
+  createRenderSink: () => ({ setFrameFork: (f: ((f: unknown) => void) | null) => sinkForks.push(f) }),
+}));
 vi.mock('./viewer-worker-core', () => ({
   ViewerWorkerCore: class {
     constructor(host: { post(ev: unknown): void }) {
@@ -96,5 +99,30 @@ describe('viewer.worker disarm', () => {
     expect(armed()).toBe(false);
     send({ type: 'arm' });
     expect(armed()).toBe(true);
+  });
+});
+
+describe('viewer.worker frame tap', () => {
+  const start = async (init: object) => {
+    const scope = await bootShell();
+    sinkForks.length = 0;
+    const send = (data: unknown) => scope.onmessage?.({ data });
+    send({ type: 'init', canvas: {}, ...init });
+    return { scope, send };
+  };
+
+  it('never touches the sink where the page can go fullscreen itself', async () => {
+    await start({});
+    expect(sinkForks).toEqual([]);
+  });
+
+  it('hands over the frame presented before it was asked', async () => {
+    const { scope, send } = await start({ presentationMux: true });
+    const sent = { close: vi.fn() };
+    const before = scope.posted.length;
+    sinkForks[0]!({ clone: () => ({ clone: () => sent, close: vi.fn() }) });
+    expect(scope.posted).toHaveLength(before);
+    send({ type: 'frameTap', fps: 1 });
+    expect(scope.posted.at(-1)).toEqual({ type: 'tappedFrame', frame: sent });
   });
 });

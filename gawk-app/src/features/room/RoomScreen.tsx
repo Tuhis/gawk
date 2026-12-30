@@ -76,6 +76,8 @@ import { presetMenuItems, roomMenuItems } from './roomMenuItems';
 import { useStageGeometry, useVoiceFooterFit } from './useStageGeometry';
 import { StageTiles } from './StageTiles';
 import type { NativeSurface } from './RoomTile';
+import { MERGED_SURFACE, useMergedNative } from './native/useMergedNative';
+import { elementFullscreenAvailable } from '../../lib/useFullscreen';
 import { ObsStatusPill, RoomCards } from './RoomCards';
 import { RoomHeaderBar } from './RoomHeaderBar';
 import { RoomFooter } from './RoomFooter';
@@ -238,10 +240,13 @@ export function RoomView({
   const hasVoice = roomHasVoice(snapshot);
   const { voicePhase, voiceListening, voicePrivate, voiceRosterLen, voiceAvailable, micSettingsOffered, micLive } =
     useRoomVoiceStatus(hasVoice);
+  // iPhone's merged player is up. It is fed by every tile, and a phone held
+  // upright mounts one at a time: turning it keeps the wide layout until it closes.
+  const [mergedUp, setMergedUp] = useState(false);
   const callLayout = useCallLayout({
     rootRef,
     capable,
-    narrow,
+    narrow: narrow && !mergedUp,
     snapshot,
     you,
     roomKey: picksKey,
@@ -351,9 +356,30 @@ export function RoomView({
     nativeSurface: phoneCall.page === 'people' ? null : (native?.surface ?? null),
     deliveryMode: mainConfig.delivery,
   });
-  // While the native player is up its stream stays the target: a second
-  // stream joining the room must not close it.
-  const nativeTarget = tier === 'video' && native ? native.id : (stagePicture?.broadcastId ?? null);
+  // While the native player is up what it shows stays the target: a stream
+  // joining or leaving the room must not close it.
+  const held = tier === 'video' && native ? native.id : null;
+  const nativeTarget = held ?? stagePicture?.broadcastId ?? null;
+  // Several streams side by side: one picture merged from all of them.
+  const [gated] = useState(() => !elementFullscreenAvailable());
+  const [previewVideo, setPreviewVideo] = useState<HTMLVideoElement | null>(null);
+  const merged = useMergedNative({
+    wanted:
+      gated &&
+      tilesShown &&
+      (held
+        ? held === MERGED_SURFACE
+        : effectiveMode !== 'focus' && phoneCall.page !== 'people' && shown.length > 1),
+    sources: shown.map(({ attachment: a }) => ({
+      id: a.broadcastId,
+      label: `${a.label || a.broadcastId}${a.live ? '' : ' · away'}`,
+      video: own?.preview && a.broadcastId === own.broadcastId ? previewVideo : null,
+    })),
+    active: mergedUp,
+    setActive: setMergedUp,
+    mixerRef,
+    onSurface: onNativeSurface,
+  });
 
   const roomKey = snapshot && snapshot.key.length > 0 ? bytesToHex(snapshot.key) : null;
 
@@ -690,7 +716,11 @@ export function RoomView({
           onNativeSurface={onNativeSurface}
           masterVolume={sound.masterVolume}
           masterMuted={sound.masterMuted}
+          mergeFps={merged.fps}
+          onMergeFrame={merged.onFrame}
+          onPreviewVideo={setPreviewVideo}
         />
+        {merged.element}
       </div>
 
       {capable && !phone && (

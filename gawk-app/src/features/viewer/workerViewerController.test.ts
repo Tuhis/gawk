@@ -62,6 +62,38 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe('WorkerViewerController frame tap', () => {
+  const posted = () => workers[0].posted.map((p) => p.msg as { type: string; fps?: number });
+  it('says nothing unless asked, waits for the canvas, and answers every frame', () => {
+    const controller = new WorkerViewerController(makeCanvas(), { onEvent: () => {}, onUnsupported: () => {} });
+    workers[0].boot();
+    const got: unknown[] = [];
+    controller.setFrameTap(5, (f) => got.push(f));
+    expect(posted().some((m) => m.type === 'frameTap')).toBe(false);
+    controller.start(START);
+    expect(posted().filter((m) => m.type === 'frameTap')).toEqual([{ type: 'frameTap', fps: 5 }]);
+    const frame = { close: vi.fn() };
+    workers[0].onmessage?.({ data: { type: 'tappedFrame', frame } });
+    expect(got).toEqual([frame]);
+    expect(frame.close).not.toHaveBeenCalled();
+    expect(posted().at(-1)).toEqual({ type: 'frameTaken' });
+
+    controller.setFrameTap(0, null);
+    const late = { close: vi.fn() };
+    workers[0].onmessage?.({ data: { type: 'tappedFrame', frame: late } });
+    expect(late.close).toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it('a controller never asked posts no tap message', () => {
+    const controller = new WorkerViewerController(makeCanvas(), { onEvent: () => {}, onUnsupported: () => {} });
+    workers[0].boot();
+    controller.start(START);
+    expect(posted().some((m) => m.type.startsWith('frameTa'))).toBe(false);
+    controller.dispose();
+  });
+});
+
 describe('WorkerViewerController message shapes (R22 MF2)', () => {
   it('non-gated: the init message carries NO presentationMux key (byte-identical)', () => {
     const controller = new WorkerViewerController(makeCanvas(), {

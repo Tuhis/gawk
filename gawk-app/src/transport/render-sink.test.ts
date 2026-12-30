@@ -510,6 +510,29 @@ describe('PacedPresentationSink presentation observer', () => {
     expect(seen).toEqual([0, 33_333]);
   });
 
+  it('the frame fork sees every real frame once, still open, interpolating or not', () => {
+    for (const on of [false, true]) {
+      setInterpolationEnabled(on);
+      const inner = new InterpolatingWebGLRenderSink(fakeCanvas().canvas, fakeGL() as unknown as WebGL2RenderingContext);
+      const sched = manualSchedule();
+      const clock = { t: 1000 };
+      const paced = new PacedPresentationSink(inner, sched.schedule, () => clock.t);
+      const frames = [fakeFrame(640, 480, 0), fakeFrame(640, 480, 33_333)];
+      const seen: number[] = [];
+      paced.setFrameFork((f) => {
+        expect((f as unknown as { close: ReturnType<typeof vi.fn> }).close).not.toHaveBeenCalled();
+        seen.push(f.timestamp);
+      });
+      paced.draw(frames[0], 1000);
+      paced.draw(frames[1], 1033);
+      for (let i = 0; i < 6; i++) {
+        clock.t += 8;
+        sched.fire();
+      }
+      expect(seen).toEqual([0, 33_333]);
+    }
+  });
+
   it('a null observer clears it', () => {
     const { paced, sched, clock } = pacedHarness();
     const seen: number[] = [];

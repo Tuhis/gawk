@@ -1199,8 +1199,8 @@ fullscreen orientation already follows. The hook is
   sends `disarm`, which drops its worker's muxer and transcoder and frees its
   MediaSource; the next `arm` starts a fresh muxer with a fresh init segment.
   Segments still in flight are dropped until the worker's `muxDisarmed`.
-- **Several streams side by side keep pseudo-fullscreen** (Grid and Fit with
-  two or more, and a call's people page): the native player shows one video.
+- **Several streams side by side are merged into one video** (Grid and Fit with
+  two or more; below). A call's people page keeps pseudo-fullscreen.
 - **Only the stream's sound moves to the native player.** Voice and any other
   stream stay on the room's AudioContext. The room's master mute and level are
   mirrored onto the element, which plays outside the mixer.
@@ -1210,12 +1210,12 @@ fullscreen orientation already follows. The hook is
 
 | Goal | Verified by |
 |---|---|
-| Lone and focused streams go native; side by side they do not | `RoomScreen.native.test.tsx` |
+| Lone and focused streams go native on their own, without merging | `RoomScreen.native.test.tsx` |
 | One armed stream at a time; no stale segments after a re-arm | same, `workerViewerController.test.ts`, `viewer.worker.test.ts` |
 | Fullscreen ends when its element goes away | `useFullscreen.test.ts`, `RoomScreen.native.test.tsx` |
 | Picture, stream sound and call voice play on an iPhone, before and after changing focus | **on-device pass pending** |
 
-### Several streams at once (investigated 2026-12-30, not built)
+### Several streams at once (2026-12-30)
 
 Question: can streams shown side by side go native too, merged into one video
 in the browser?
@@ -1224,7 +1224,7 @@ in the browser?
 |---|---|
 | Fullscreen the whole page | Not on iPhone: MDN's data still lists `Element.requestFullscreen` as iPad only, and the Safari 27 to 27.3 notes don't add it |
 | Join the H.264 streams without decoding | No: they differ in size, profile and timing, and one H.264 picture has a single set of parameters |
-| **Draw the tiles into one 2D canvas and encode that** | **Feasible; needs an iPhone measurement.** The result feeds the existing muxer and presenter |
+| **Draw the tiles into one 2D canvas and encode that** | **Built.** The result feeds the existing muxer and presenter |
 | Home-screen app (`display: standalone`) | Already works: no browser bars, every tile, face and control, no extra encode. Not the native player |
 
 Why the canvas way is not the one docs/21 found black: that was a **WebGL**
@@ -1246,15 +1246,55 @@ decode, drawing and encode, so the speeds say nothing about a phone):
 
 About 500 ms of the delay is the live-edge cushion a single stream has too.
 
-**Decide on an iPhone, in fullscreen, with 2 and 4 streams**: build it if every
-stream shows and moves, `mergedFps` is at least 27, `skippedEncoderBusy` stays
-near 0, `worstTickGapMs` is under 200, and the added delay is under 800 ms.
-Safari 27.2 fixed a stalled H.264 encoder and 27.3 one that buffered too many
-frames, so an older iOS may fail this and need the pseudo-fullscreen fallback.
+The marks set for an iPhone, in fullscreen: every stream shows and moves,
+`mergedFps` at least 27, `skippedEncoderBusy` near 0, `worstTickGapMs` under
+200, added delay under 800 ms. It passed all of them (Safari 27.3.1, 1080p):
 
-If it passes, still to design: sending each tile's decoded frames from its
-worker to one merging worker; drawing the names and faces in; and delaying the
-streams' sound in the room's mixer to match the picture (voice stays live).
+| Streams | Merged fps | Draw p50/p95 | Encode p50/p95 | Skipped | Worst gap | Added delay p50 |
+|---|---|---|---|---|---|---|
+| 2 | 29.9 | 13/14 ms | 23/25 ms | 0 | 60 ms | 569 ms |
+| 4 | 30.0 | 17/19 ms | 27/29 ms | 0 | 31 ms | 652 ms |
+
+**Why 30 fps and not 60**: 60 leaves 16.7 ms a frame, and drawing alone took 13
+to 17 ms, on the thread that also runs the page. Not measured yet: the probe
+offers 60 fps and 720p to decide it on an iPhone. The marks for 60: `mergedFps`
+and `presentedFps` at least 55, `skippedEncoderBusy` near 0, `mergeMsP95` under
+12 ms so the page keeps its share, and the same gap and delay as above.
+
+How a room does it (`features/room/native/`):
+
+- **Only where the page can't go fullscreen itself**, the gate everything in
+  this doc uses. Android, iPad and computers start none of it.
+- **Frames come from the tiles' workers** (`transport/frame-fork.ts`): copies
+  of what each tile presents, at most two on their way per tile, since a held
+  frame is one the decoder can't reuse. On these devices the worker also keeps
+  the newest one, for a screen that was already still when the merge began.
+  Never the tiles' own canvases: those are WebGL.
+- **Drawing and encoding run on the main thread**, as measured, into 1920×1080
+  with the stream names drawn in. Faces and call controls are not in it.
+- **Before the tap it runs at 1 fps**, because the video must have media loaded
+  inside the gesture; at 30 fps only while the player is up. Until the video
+  has loaded it runs at 5, so an early tap works. In headless Chromium the
+  picture was at its normal delay about 0.75 s after a tap at 1 fps and up to
+  1 s at 0.5 fps.
+- **The streams' sound stays in the room's mixer**, held back to match the
+  picture: 600 ms at the tap, then the measured lag. Voice is never delayed,
+  so people talking are ahead of the picture by that much.
+- **What the player shows stays until it closes**: streams may join and leave
+  it, down to one. It ends with the last.
+- **Anything that fails gives fullscreen back to the page**: no H.264 encoder,
+  an encoder error or 3 s without an answer, or a refused segment. Safari 27.2
+  fixed a stalled H.264 encoder and 27.3 one that buffered too many frames, so
+  an older iOS may end up there.
+
+| Goal | Verified by |
+|---|---|
+| Two or more side by side go native as one, and nothing changes on other devices | `RoomScreen.native.test.tsx` |
+| Frame copies are bounded, and a still screen keeps its newest picture | `frame-fork.test.ts`, `render-sink.test.ts` |
+| Rates, keyframes, a stalled encoder, a hidden page | `streamMerger.test.ts` |
+| Streams' sound is delayed, voice is not | `roomAudio.test.ts` |
+| Both streams show and move in the merged video, from a real relay | headless Chromium without the Element Fullscreen API, 2026-12-30 |
+| The same on an iPhone, sound in step, over a call too; heat after 20 minutes | **on-device pass pending** |
 
 ## Non-goals
 

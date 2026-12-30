@@ -52,6 +52,9 @@ export interface RenderSink {
   // Observe real presentations for the A/V-skew metric (implemented by the
   // scheduling sink, where the paint happens; null clears it).
   setPresentationObserver?(observer: PresentationObserver | null): void;
+  // Shown each real frame as it is presented; the sink keeps the frame, so
+  // the fork clones what it wants.
+  setFrameFork?(fork: ((frame: VideoFrame) => void) | null): void;
 }
 
 // What the paced sink needs from an interpolation-capable inner sink.
@@ -454,6 +457,7 @@ export class PacedPresentationSink implements RenderSink {
   private uploadedNext: { targetDisplayMs: number; timestampUs: number } | null = null;
   // A/V skew: notified at each real presentation (not the interpolated blends).
   private onPresent: PresentationObserver | null = null;
+  private fork: ((frame: VideoFrame) => void) | null = null;
 
   constructor(
     inner: RenderSink,
@@ -475,6 +479,10 @@ export class PacedPresentationSink implements RenderSink {
 
   setPresentationObserver(observer: PresentationObserver | null): void {
     this.onPresent = observer;
+  }
+
+  setFrameFork(fork: ((frame: VideoFrame) => void) | null): void {
+    this.fork = fork;
   }
 
   // One place to stamp a real presentation: the cadence metric and the A/V-skew
@@ -594,6 +602,7 @@ export class PacedPresentationSink implements RenderSink {
             targetDisplayMs: next.targetDisplayMs,
             timestampUs: next.frame.timestamp,
           };
+          this.fork?.(next.frame);
           interp.upload(next.frame); // takes ownership, closes the frame
           interp.present(0.5);
           // Synthesized presents don't move lastPresentedTarget — real
@@ -610,6 +619,7 @@ export class PacedPresentationSink implements RenderSink {
   // plain inner draw otherwise.
   private presentReal(frame: VideoFrame, targetDisplayMs: number): void {
     this.notePresented(frame.timestamp);
+    this.fork?.(frame);
     const interp = getInterpolationEnabled() ? this.interpolating : null;
     if (interp) {
       interp.upload(frame);
@@ -622,6 +632,7 @@ export class PacedPresentationSink implements RenderSink {
 
   private paint(frame: VideoFrame): void {
     this.notePresented(frame.timestamp);
+    this.fork?.(frame);
     this.inner.draw(frame);
   }
 }

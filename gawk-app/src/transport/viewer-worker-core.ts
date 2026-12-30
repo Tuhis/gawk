@@ -69,6 +69,11 @@ export type ViewerWorkerCommand =
   // one, init segment included. A room sends it when another stream becomes
   // the one fullscreen would present.
   | { type: 'disarm' }
+  // Hand copies of the presented frames to the main thread, at most `fps` a
+  // second (0 stops): a room's merged fullscreen picture. Each 'tappedFrame'
+  // is answered with 'frameTaken'.
+  | { type: 'frameTap'; fps: number }
+  | { type: 'frameTaken' }
   // The audio sink's ~4 Hz playhead report, travelling the reverse direction
   // of the stats flow. The AudioContext is main-thread-only, so this is how
   // the worker's pipeline gets an audio clock. atEpochMs is absolute
@@ -151,7 +156,13 @@ export type { AudioTapEvent } from './fmp4-muxer';
 export type ViewerWorkerBoot = { type: 'boot'; supported: boolean };
 // Shell-level answer to 'disarm': no segment of the dropped muxer follows it.
 export type ViewerWorkerMuxDisarmed = { type: 'muxDisarmed' };
-export type ViewerWorkerOutbound = ViewerWorkerEvent | ViewerWorkerBoot | ViewerWorkerMuxDisarmed;
+// Shell-level: one copy of a presented frame, transferred ('frameTap').
+export type ViewerWorkerTappedFrame = { type: 'tappedFrame'; frame: VideoFrame };
+export type ViewerWorkerOutbound =
+  | ViewerWorkerEvent
+  | ViewerWorkerBoot
+  | ViewerWorkerMuxDisarmed
+  | ViewerWorkerTappedFrame;
 
 export interface WorkerHost {
   // The optional transfer list carries decoded audio buffers across
