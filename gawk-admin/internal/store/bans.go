@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -297,6 +298,33 @@ func (s *Store) expire(ctx context.Context, q string, args ...any) ([]Ban, error
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+// BanPayload is the context for a ban event, whoever writes it: the portal's
+// handlers or the reconciler. It may carry the target — including an IP CIDR —
+// because the payload itself never leaves Postgres and the portal: a webhook
+// delivery is built from typed fields (internal/notify's buildEvent), which
+// read the target's TYPE through Event.TargetType and never its value, so no
+// address reaches a receiver (docs/42 D8, unchanged by docs/52 D9).
+func BanPayload(b Ban, reason, summary string, enforcement EnforcementState) json.RawMessage {
+	payload := map[string]any{
+		PayloadSummary: summary,
+		"target":       b.Target,
+		"banId":        b.ID.String(),
+	}
+	if reason != "" {
+		payload[PayloadReason] = reason
+	}
+	// Written only when there is something to say, so an in-sync event's
+	// payload — and the webhook body derived from it — stays exactly what it
+	// has always been (§4.10: absence means record and enforcement agree).
+	if enforcement != EnforcementInSync {
+		payload[PayloadEnforcement] = string(enforcement)
+	}
+	if b.ExpiresAt != nil {
+		payload["expiresAt"] = b.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return mustJSON(payload)
 }
 
 func scanBan(row pgx.Row) (Ban, error) {

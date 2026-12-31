@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -214,7 +213,7 @@ func (a *API) handleCreateBan(w http.ResponseWriter, r *http.Request) {
 		Actor:        id.Actor(),
 		BroadcastKey: key,
 		BroadcastID:  bid,
-		Payload: banPayload(created, reason,
+		Payload: store.BanPayload(created, reason,
 			store.SummarizeWithEnforcement(store.EventBanCreated, target.Type, bid, id.Actor(), enforcement),
 			enforcement),
 	})
@@ -288,7 +287,7 @@ func (a *API) handleDeleteBan(w http.ResponseWriter, r *http.Request) {
 			OccurredAt:  a.now(),
 			Actor:       id.Actor(),
 			BroadcastID: removed.BroadcastID(),
-			Payload: banPayload(removed, removed.Reason,
+			Payload: store.BanPayload(removed, removed.Reason,
 				store.SummarizeWithEnforcement(store.EventBanRemoved, removed.Target.Type, removed.BroadcastID(), id.Actor(), enforcement),
 				enforcement),
 		})
@@ -463,31 +462,4 @@ func requireReason(w http.ResponseWriter, reason string) (string, bool) {
 		return "", false
 	}
 	return trimmed, true
-}
-
-// banPayload is portal-visible event context. It may carry the target —
-// including an IP CIDR — because the payload lives in Postgres and the portal;
-// only the keys store declares webhook-safe — store.PayloadReason,
-// store.PayloadSummary and store.PayloadEnforcement — ever reach a webhook (D8).
-func banPayload(b store.Ban, reason, summary string, enforcement store.EnforcementState) json.RawMessage {
-	payload := map[string]any{
-		store.PayloadSummary: summary,
-		"target":             b.Target,
-		"banId":              b.ID.String(),
-	}
-	if reason != "" {
-		payload[store.PayloadReason] = reason
-	}
-	// Only when there is something to say — see killPayload.
-	if enforcement != store.EnforcementInSync {
-		payload[store.PayloadEnforcement] = string(enforcement)
-	}
-	if b.ExpiresAt != nil {
-		payload["expiresAt"] = b.ExpiresAt.UTC().Format(time.RFC3339)
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return raw
 }

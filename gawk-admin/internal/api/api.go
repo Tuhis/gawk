@@ -873,7 +873,7 @@ func (a *API) expireLapsed(ctx context.Context, target moderation.Target) {
 			OccurredAt:  a.now(),
 			Actor:       "system",
 			BroadcastID: b.BroadcastID(),
-			Payload: banPayload(b, b.Reason,
+			Payload: store.BanPayload(b, b.Reason,
 				store.Summarize(store.EventBanExpired, b.Target.Type, b.BroadcastID(), ""), store.EnforcementInSync),
 		})
 		a.log.Info("lapsed ban expired inline before re-banning its target", "banId", b.ID,
