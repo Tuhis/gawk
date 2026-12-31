@@ -82,7 +82,11 @@ const REDOC_REWRITES: readonly { name: string; pattern: RegExp; replacement: str
   },
   {
     name: 'search worker probe',
-    pattern: /try\{return [\w$]+\._factory\?\?=Function\([\w$]+\),!0\}catch\{return!1\}/g,
+    // The worker source is a variable up to Redoc 3.4 and an inlined template
+    // literal (no `${…}`) from 3.5; the literal's alternatives are disjoint, so
+    // matching it is linear.
+    pattern:
+      /try\{return [\w$]+\._factory\?\?=Function\((?:[\w$]+|`(?:[^`\\$]|\\[\s\S]|\$(?!\{))*`)\),!0\}catch\{return!1\}/g,
     replacement: 'return!1',
   },
   {
