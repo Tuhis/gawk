@@ -178,7 +178,7 @@ impl Pipeline {
             height: enc_height,
             fps: params.fps,
             peak_bitrate_bps: params.bitrate_bps,
-            gop_frames: (params.fps / 2).max(1),
+            gop_frames: gawk_encode::vt_policy::gop_frames(params.fps),
         };
         let mut runner = mft::MftTrialRunner {
             device: &gpu.device,
