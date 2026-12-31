@@ -54,10 +54,10 @@ type resumeTokens struct {
 // from the publish secret keeps zero-config deployments working. Otherwise a
 // fresh per-process random key: reclaim works only for the process lifetime.
 //
-// The camera ticket key follows only the first rule (cameraKeyFor).
+// The camera ticket key follows only the first rule (cameraKeyInfo).
 func newResumeTokens(cfg config.Config) *resumeTokens {
 	if len(cfg.ResumeTokenKey) > 0 {
-		return &resumeTokens{key: cfg.ResumeTokenKey, cameraKey: cameraKeyFor(cfg.ResumeTokenKey), shareKey: labelledKey(cfg.ResumeTokenKey, shareKeyInfo)}
+		return &resumeTokens{key: cfg.ResumeTokenKey, cameraKey: labelledKey(cfg.ResumeTokenKey, cameraKeyInfo), shareKey: labelledKey(cfg.ResumeTokenKey, shareKeyInfo)}
 	}
 	if cfg.PublishSecret != "" {
 		key, err := hkdf.Key(sha256.New, []byte(cfg.PublishSecret), nil, resumeKeyInfo, 32)
@@ -142,13 +142,6 @@ func (rt *resumeTokens) VerifyResume(broadcastID string, token []byte) bool {
 // key the camera key is random per process (newResumeTokens), which a
 // single pod needs and cluster mode refuses at startup (config).
 const cameraKeyInfo = "gawk-camera-ticket-key-v1"
-
-// cameraKeyFor derives the camera ticket key from an explicit key.
-func cameraKeyFor(resumeKey []byte) []byte {
-	mac := hmac.New(sha256.New, resumeKey)
-	mac.Write([]byte(cameraKeyInfo))
-	return mac.Sum(nil)
-}
 
 // CameraKey returns the camera ticket key (roomsrv.Tokens).
 func (rt *resumeTokens) CameraKey() []byte { return rt.cameraKey }
