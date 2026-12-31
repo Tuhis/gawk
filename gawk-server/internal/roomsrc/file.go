@@ -21,13 +21,11 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
-const defaultPoll = time.Second
-
 // Options configures StartFile.
 type Options struct {
 	Registry Sink
 	Log      *slog.Logger
-	// PollInterval is a test seam; zero means one second.
+	// PollInterval is a test seam; zero means filewatch.DefaultPoll.
 	PollInterval time.Duration
 }
 
@@ -53,7 +51,7 @@ func StartFile(ctx context.Context, path string, opts Options) error {
 	}
 	poll := opts.PollInterval
 	if poll <= 0 {
-		poll = defaultPoll
+		poll = filewatch.DefaultPoll
 	}
 	f := &fileSource{file: filewatch.New(path), sink: opts.Registry, log: opts.Log}
 	f.reload("startup")

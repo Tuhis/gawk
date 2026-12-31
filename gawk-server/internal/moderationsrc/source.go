@@ -62,7 +62,6 @@ func Parse(raw string) (Kind, string, error) {
 const (
 	defaultSyncTimeout = 30 * time.Second
 	defaultResync      = 5 * time.Minute
-	defaultPoll        = time.Second
 )
 
 // Options configures Start.

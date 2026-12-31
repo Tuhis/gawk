@@ -14,8 +14,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
-const defaultPoll = time.Second
-
 // parseFile reads a -pops-file's bytes: a YAML (or JSON) list of
 // pops.FilePop. It is all or nothing, because it is an authentication
 // source: a name that is not a DNS-1123 label, a missing or malformed UID (a
@@ -97,7 +95,7 @@ type fileSource struct {
 // A malformed file fails the start; on a later reload it keeps the previous
 // set, so a typo never unlinks a party mid-event.
 func StartFile(ctx context.Context, path string, log *slog.Logger) (Source, error) {
-	return startFile(ctx, path, log, defaultPoll)
+	return startFile(ctx, path, log, filewatch.DefaultPoll)
 }
 
 func startFile(ctx context.Context, path string, log *slog.Logger, poll time.Duration) (Source, error) {
