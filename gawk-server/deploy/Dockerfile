@@ -15,7 +15,7 @@
 # ci-downloads: gawk-server/go.sum
 FROM scratch AS ci-go
 
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 # go.mod replaces quic-go with the vendored, patched copy (docs/75 D7); its
@@ -63,7 +63,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
 # but if a base image ever resolves slowly again, that is the shape to look for.
 # :nonroot runs as uid 65532 — no USER line needed. No shell exists in this
 # image: ENTRYPOINT must stay exec-form and probes must exec binaries.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/gawk-server /gawk-server
 COPY --from=build /out/gawk-echo /gawk-echo
 # The MIT/BSD/ISC attribution obligations attach to the distributed binary,

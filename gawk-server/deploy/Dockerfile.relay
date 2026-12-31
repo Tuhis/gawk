@@ -27,7 +27,7 @@
 FROM scratch AS ci-go
 FROM scratch AS ci-npm
 
-FROM --platform=$BUILDPLATFORM node:26-alpine AS app
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS app
 WORKDIR /src/gawk-app
 COPY gawk-app/package.json gawk-app/package-lock.json ./
 # npm's own default.
@@ -37,7 +37,7 @@ COPY gawk-app/ ./
 RUN npx tsc -b && npx vite build --base=./ --outDir /out/app --emptyOutDir
 
 # `-trixie` for the reason written in deploy/Dockerfile.
-FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src/gawk-server
 COPY gawk-server/go.mod gawk-server/go.sum ./
 # go.mod replaces quic-go with the vendored, patched copy (docs/75 D7): the
@@ -72,7 +72,7 @@ RUN GAWK_RELAY_REQUIRE_APP=1 go test ./cmd/gawk-relay/webapp/ \
 # :nonroot is uid 65532 and the image has no shell, so the state directory is
 # created in the build stage and copied in already owned by that uid — a
 # fresh named volume takes its ownership from the image's directory.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/gawk-relay /gawk-relay
 COPY --from=build /out/gawk-echo /gawk-echo
 COPY --from=build --chown=65532:65532 /out/data /data

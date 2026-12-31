@@ -27,7 +27,7 @@
 FROM scratch AS ci-go
 FROM scratch AS ci-npm
 
-FROM node:26-alpine AS ui
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS ui
 WORKDIR /src/gawk-admin/ui
 COPY gawk-admin/ui/package.json gawk-admin/ui/package-lock.json ./
 COPY common-ts/oidc-session/package.json /src/common-ts/oidc-session/
@@ -38,7 +38,7 @@ COPY common-ts/oidc-session/ /src/common-ts/oidc-session/
 COPY gawk-admin/ui/ ./
 RUN npm run build
 
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 # Manifests before sources: the `go mod download` layer then depends on the
 # go.mod/go.sum files alone, and a persistent build cache (a developer's own
@@ -81,7 +81,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
 # static, not cc: no cgo, no C++ runtime, nothing dynamically linked. Still
 # distroless, still nonroot (uid 65532), still no shell — ENTRYPOINT stays
 # exec-form and the migrate Job overrides `args`, never `command` with a shell.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/gawk-admin /gawk-admin
 # Attribution ships with the binary that links it: the Go notices for this
 # module and the UI notices for the embedded portal bundle, plus LICENSE

@@ -27,7 +27,7 @@
 # builds: their counterparts are gawk-whip-gateway/deploy/Dockerfile's runtime
 # and `whipsim` stages).
 
-FROM gcr.io/distroless/static-debian12:nonroot AS relay
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS relay
 COPY gawk-server /gawk-server
 COPY gawk-echo /gawk-echo
 EXPOSE 4433/udp
@@ -35,32 +35,32 @@ ENTRYPOINT ["/gawk-server"]
 
 # Built without the portal UI: nothing in this tier loads it (admin-assert.sh
 # drives /api/v1 only), so the binary serves its "UI not built" page.
-FROM gcr.io/distroless/static-debian12:nonroot AS admin
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS admin
 COPY gawk-admin /gawk-admin
 EXPOSE 8090
 EXPOSE 8091
 ENTRYPOINT ["/gawk-admin"]
 
-FROM gcr.io/distroless/static-debian12:nonroot AS fakeidp
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS fakeidp
 COPY gawk-fakeidp /gawk-fakeidp
 ENTRYPOINT ["/gawk-fakeidp"]
 
-FROM gcr.io/distroless/static-debian12:nonroot AS pubsim
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS pubsim
 COPY gawk-pubsim /gawk-pubsim
 ENTRYPOINT ["/gawk-pubsim"]
 
-FROM gcr.io/distroless/static-debian12:nonroot AS roomsim
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS roomsim
 COPY gawk-roomsim /gawk-roomsim
 ENTRYPOINT ["/gawk-roomsim"]
 
-FROM gcr.io/distroless/static-debian13:nonroot AS whip-gateway
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS whip-gateway
 COPY gawk-whip-gateway /gawk-whip-gateway
 EXPOSE 8080/tcp 8081/tcp 9090/tcp 8189/udp 8189/tcp
 ENTRYPOINT ["/gawk-whip-gateway"]
 
 # FFmpeg's WHIP muxer has no fast path: the package comes from Alpine as in
 # the real stage.
-FROM alpine:3.25 AS whipsim
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS whipsim
 # CI's cache of Alpine packages, tried before Alpine's CDN: a plain HTTP proxy,
 # so the repositories lose their https. apk checks signatures and hashes
 # either way. Empty everywhere else.

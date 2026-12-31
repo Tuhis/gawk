@@ -40,7 +40,7 @@
 FROM scratch AS ci-go
 FROM scratch AS ci-files
 
-FROM golang:1.27-trixie AS ffmpeg
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS ffmpeg
 # CI's cache of Debian packages, tried before the archive itself. apt checks
 # signatures and hashes either way. Empty everywhere else.
 ARG PACKAGE_PROXY=
@@ -73,7 +73,7 @@ RUN --mount=type=bind,from=ci-files,target=/ci-files \
 # CUDA package's NuGet id (lower case, e.g. microsoft.ml.onnxruntime.gpu.linux)
 # and ORT_SHA256 to its digest — and needs a CUDA runtime base instead of
 # distroless, which is why it is not a variant today.
-FROM golang:1.27-trixie AS onnxruntime
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS onnxruntime
 ARG PACKAGE_PROXY=
 RUN for proxy in $PACKAGE_PROXY ""; do \
       apt-get ${proxy:+-o Acquire::http::Proxy=$proxy -o APT::Update::Error-Mode=any} update \
@@ -99,7 +99,7 @@ RUN --mount=type=bind,from=ci-files,target=/ci-files \
  && printf '%s\n' "${ORT_VERSION}" > /out/licenses/VERSION_NUMBER
 
 # ── the sampler ───────────────────────────────────────────────────────────
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 # Manifests before sources: the `go mod download` layer then depends on the
 # go.mod/go.sum files alone and survives every edit that does not touch
@@ -155,7 +155,7 @@ RUN CGO_ENABLED=1 go test -c -o /out/check/decode.test ./internal/decode \
 
 # The three COPYs below must stay the runtime stage's (same sources, same
 # destinations) — that equality is the whole point of this stage.
-FROM gcr.io/distroless/cc-debian13:nonroot AS runtime-check
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime-check
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/bin/ffmpeg
 COPY --from=onnxruntime /out/lib/libonnxruntime.so /usr/lib/libonnxruntime.so
 COPY --from=check-bin /out/check/ /check/
@@ -183,7 +183,7 @@ RUN ["/check/detect.test", "-test.v"]
 # distroless, still nonroot (uid 65532), still no shell — the chart's init
 # container runs `fetch-model` through the same exec-form ENTRYPOINT. Last in
 # the file, so a plain `docker build` (the release publish) builds this stage.
-FROM gcr.io/distroless/cc-debian13:nonroot
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/bin/ffmpeg
 COPY --from=onnxruntime /out/lib/libonnxruntime.so /usr/lib/libonnxruntime.so
 COPY --from=build /out/gawk-sampler /gawk-sampler

@@ -16,7 +16,7 @@
 # ci-downloads: gawk-admin/go.sum
 FROM scratch AS ci-go
 
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 # Manifests before sources: the `go mod download` layer then depends on the
 # go.mod/go.sum files alone, and a persistent build cache (a developer's own
@@ -36,6 +36,6 @@ COPY gawk-admin/ ./gawk-admin/
 WORKDIR /src/gawk-admin
 RUN CGO_ENABLED=0 go build -trimpath -o /out/gawk-fakeidp ./cmd/gawk-fakeidp
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/gawk-fakeidp /gawk-fakeidp
 ENTRYPOINT ["/gawk-fakeidp"]

@@ -67,9 +67,30 @@
       matchStrings: ["(?<currentDigest>[0-9a-f]{64}) https://github\\.com/(?<depName>docker/compose)/releases/download/(?<currentValue>v[0-9.]+)/"],
       datasourceTemplate: "github-release-attachments",
     },
+    {
+      // The BuildKit image that runs every image build, releases included.
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/actions/setup-buildx/action\\.yml$/"],
+      matchStrings: ["image=(?<depName>moby/buildkit):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"],
+      datasourceTemplate: "docker",
+    },
   ],
 
   packageRules: [
+    {
+      description: "Every base image names a digest, because release builds take them through a registry cache that any CI job can write to (.github/actions/setup-buildx). This pins a new FROM line that arrives without one. The CI toolchain images under .github/actions are not covered.",
+      matchManagers: ["dockerfile"],
+      matchFileNames: ["gawk-*/deploy/**", "dev/**", "e2e/**"],
+      pinDigests: true,
+    },
+    {
+      description: "One weekly PR for rebuilt base images: distroless, Alpine and Debian rebuild often, and each digest PR runs every image build. This is also how their security fixes reach a release, so don't let it sit.",
+      matchManagers: ["dockerfile", "custom.regex"],
+      matchDatasources: ["docker"],
+      matchUpdateTypes: ["digest"],
+      groupName: "base image digests",
+      schedule: ["before 6am on monday"],
+    },
     {
       description: "Keep the Linux desktop build on Ubuntu 24.04: its glibc is the released app's floor (docs/58 OD14), and a 26.04 build would leave Ubuntu 24.04 and Debian 13 behind. PR #683 moved the image to 26.04 and nothing failed, because our own runners use the Dockerfile's other stage. The tests cover 26.04 in broadcast-desktop.yml's `test-ubuntu-26`, whose image is the same Dockerfile with UBUNTU=26.04 (desktop-ci-image.yml passes it). That workflow also refuses to push an image of another release. Drop this rule when the floor moves.",
       matchFileNames: [".github/actions/linux-container-setup/Dockerfile"],
