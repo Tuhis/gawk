@@ -2123,7 +2123,7 @@ jobs:
       # R96 (docs/99 D22): the Android core, resolved for both shipped ABIs
       # from the crate graph alone, as for iOS. Its Maven dependencies are in
       # the `--check` above, from the committed Gradle report
-      # (gawk-android/app/runtime-licenses.json); android.yml's gradle job
+      # (gawk-android/app/runtime-licenses.json); android.yml's checks job
       # checks that report is current.
       - name: Android Rust dependencies are on the license allowlist
         working-directory: gawk-android/rust

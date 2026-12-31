@@ -1,5 +1,6 @@
 # Publishes ghcr.io/tuhis/gawk-android-ci, the prebuilt toolchain android.yml's
-# container jobs run in. What is in it:
+# container jobs run in, and beside it (`runner-*` tags, the `runner` job) the
+# image the ioio-k8s runners themselves run. What is in it:
 # .github/actions/android-container-setup/Dockerfile. Why a stale or missing
 # copy cannot break a build: that directory's action.yml. How a job comes to
 # use it: android.yml's header.
@@ -20,6 +21,13 @@ on:
       - ".github/actions/android-container-setup/**"
       - "gawk-android/scripts/install-sdk.sh"
       - "gawk-android/rust/rust-toolchain.toml"
+      # What the runner image's warm Gradle home is keyed on. Not the sources
+      # or Cargo.lock: a new image is about 1 GB for every node to pull, and an
+      # older one only makes Gradle and cargo do a bit more.
+      - "gawk-android/gradle/**"
+      - "gawk-android/build.gradle.kts"
+      - "gawk-android/settings.gradle.kts"
+      - ".github/actions/rust-shared-cache/**"
       - ".github/workflows/android-ci-image.yml"
   # Build without pushing, so a broken Dockerfile is a red PR rather than a
   # red main.
@@ -28,6 +36,9 @@ on:
   # Weekly, for the Ubuntu point updates.
   schedule:
     - cron: "47 3 * * 1"
+    # The runner image again when its base, ioio's runner image, has moved. The
+    # other jobs of this repository run on it and should not wait a week.
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -39,6 +50,7 @@ concurrency:
 
 jobs:
   image:
+    if: github.event.schedule != '17 5 * * *'
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -79,3 +91,81 @@ jobs:
             -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json' \
             "http://$mirror:5000/v2/tuhis/gawk-android-ci/manifests/latest" || true)
           echo "registry cache: $out"
+
+  # android-container-setup/runner-image.sh says what this makes and why it isn't
+  # a Dockerfile. ioio's Flux puts the newest `runner-<timestamp>` tag on the
+  # whole pool, so only main's runs push.
+  runner:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container:
+      # From GHCR itself and without /mnt/ci-cache: any CI job can write to the
+      # registry cache and to that volume, and every job runs on what this makes.
+      image: ghcr.io/tuhis/gawk-android-ci:latest
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      SETUP: .github/actions/android-container-setup
+      ANDROID_HOME: /opt/android
+      # android.yml's, or its builds would find nothing of these in the caches.
+      ANDROID_NDK_HOME: /opt/android/ndk/29.0.14206865
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/android-container-setup
+        with:
+          shared-downloads: "false"
+      - name: Has the base moved?
+        id: due
+        run: |
+          due=true
+          if [ "$SCHEDULE" = "17 5 * * *" ]; then due=$(bash "$SETUP/runner-image.sh" due); fi
+          echo "due=$due" | tee -a "$GITHUB_OUTPUT"
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+      - name: The JDK, cargo-ndk and the crates
+        if: steps.due.outputs.due == 'true'
+        run: |
+          bash "$SETUP/runner-image.sh" prepare
+          {
+            echo "JAVA_HOME=/opt/jdk"
+            echo "CARGO_HOME=/opt/android-cargo"
+            echo "GRADLE_USER_HOME=/opt/android-gradle"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' /opt/jdk/bin /opt/android-tools/bin >> "$GITHUB_PATH"
+      - name: The Rust core
+        if: steps.due.outputs.due == 'true'
+        uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+          run: |
+            cd gawk-android/rust
+            cargo ndk --platform 34 -o "$RUNNER_TEMP/core-libs" -t arm64-v8a -t x86_64 \
+              build --locked -p gawk-android-core --release
+            cargo build --locked -p uniffi-bindgen
+      # Every task android.yml's `gradle` and `checks` run, so that their
+      # dependencies, what Gradle derives from them and the outputs are there.
+      - name: Warm the Gradle home
+        if: steps.due.outputs.due == 'true'
+        working-directory: gawk-android
+        run: |
+          ./gradlew --no-daemon --build-cache assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
+          ./gradlew --no-daemon runtimeLicenses
+          # Room for the layers: the work volume is 4 GB.
+          rm -rf rust/target app/build "$RUNNER_TEMP/core-libs"
+      - name: Pack the layers
+        if: steps.due.outputs.due == 'true'
+        run: bash "$SETUP/runner-image.sh" layers "$RUNNER_TEMP/layers"
+      - name: Push
+        if: steps.due.outputs.due == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash "$SETUP/runner-image.sh" login "$GITHUB_ACTOR" <<<"$TOKEN"
+          bash "$SETUP/runner-image.sh" push "$RUNNER_TEMP/layers"
