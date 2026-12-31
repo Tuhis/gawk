@@ -304,10 +304,7 @@ func SummarizeWithEnforcement(eventType string, targetType moderation.TargetType
 	ban := banPhrase(targetType, broadcastID)
 	switch eventType {
 	case EventBroadcastKilled:
-		subject := "a broadcast"
-		if broadcastID != "" {
-			subject = "broadcast " + broadcastID
-		}
+		subject := broadcastName(broadcastID)
 		if pending {
 			// The verb moves from "was terminated" to "a kill … was recorded"
 			// on purpose: the recording is the only part that happened.
@@ -342,10 +339,7 @@ func SummarizeWithEnforcement(eventType string, targetType moderation.TargetType
 		// The flag sentences need the flag; every R40 producer writes one, so
 		// this is the no-payload fallback a delivery must still be able to
 		// render (§4.10: never an empty notification).
-		subject := "a broadcast"
-		if broadcastID != "" {
-			subject = "broadcast " + broadcastID
-		}
+		subject := broadcastName(broadcastID)
 		switch eventType {
 		case EventContentFlag:
 			return "content flag raised on " + subject
