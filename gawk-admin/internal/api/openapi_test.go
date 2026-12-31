@@ -884,7 +884,7 @@ func schemaFixtures() map[string]any {
 		Events: []string{store.EventRoomParticipantJoined},
 	}
 	live, viewers := true, 3
-	attLinks := attachmentLinksJSON{Watch: "https://gawk.example/#/view/ABC234"}
+	attLinks := watchLinkJSON{Watch: "https://gawk.example/#/view/ABC234"}
 	attachment := roomAttachmentJSON{BroadcastID: "ABC234", Label: "main pc", Live: &live, Viewers: &viewers, AttachedAt: ts, Links: &attLinks}
 	participant := roomParticipantJSON{ID: 1, Nickname: "tuhis", ClientKind: "native", Streaming: true, Speaking: false, Identity: "reserved"}
 	broadcastRoom := broadcastRoomJSON{Name: "team-standup", Code: "team-standup", DisplayName: "Team standup", Kind: "static",

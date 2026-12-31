@@ -136,14 +136,14 @@ type popLiveJSON struct {
 
 type popBroadcastJSON struct {
 	// ID is the raw, joinable broadcast ID (docs/42 D8).
-	ID               string               `json:"id"`
-	Label            string               `json:"label,omitempty"`
-	PublisherLanAddr string               `json:"publisherLanAddr,omitempty"`
-	LocalViewers     int                  `json:"localViewers"`
-	OutsideViewers   int                  `json:"outsideViewers"`
-	Forwarded        bool                 `json:"forwarded"`
-	Wall             string               `json:"wall,omitempty"`
-	Links            *attachmentLinksJSON `json:"links,omitempty"`
+	ID               string         `json:"id"`
+	Label            string         `json:"label,omitempty"`
+	PublisherLanAddr string         `json:"publisherLanAddr,omitempty"`
+	LocalViewers     int            `json:"localViewers"`
+	OutsideViewers   int            `json:"outsideViewers"`
+	Forwarded        bool           `json:"forwarded"`
+	Wall             string         `json:"wall,omitempty"`
+	Links            *watchLinkJSON `json:"links,omitempty"`
 }
 
 type popHealthJSON struct {
@@ -342,7 +342,7 @@ func (a *API) renderPop(obj kube.PopObject, live *relayscan.PopAggregate, detail
 				row := popBroadcastJSON{ID: b.ID, Label: b.Label, PublisherLanAddr: b.PublisherLanAddr,
 					LocalViewers: b.LocalViewers, OutsideViewers: b.OutsideViewers, Forwarded: b.Forwarded, Wall: b.Wall}
 				if base := a.opts.Config.AppBaseURL; base != "" {
-					row.Links = &attachmentLinksJSON{Watch: base + "/#/view/" + b.ID}
+					row.Links = &watchLinkJSON{Watch: base + "/#/view/" + b.ID}
 				}
 				bs = append(bs, row)
 			}

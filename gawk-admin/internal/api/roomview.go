@@ -162,7 +162,7 @@ func (a *API) applyLive(row *roomJSON, l relayscan.RoomAggregate, detail bool) {
 		live, viewers := at.Live, at.Viewers
 		atts = append(atts, roomAttachmentJSON{
 			BroadcastID: at.BroadcastID, Label: at.Label, Live: &live, Viewers: &viewers,
-			AttachedAt: stamp(at.AttachedAt), Links: a.attachmentLinks(at.BroadcastID),
+			AttachedAt: stamp(at.AttachedAt), Links: a.watchLink(at.BroadcastID),
 		})
 	}
 	parts := make([]roomParticipantJSON, 0, len(l.Participants))
@@ -191,7 +191,7 @@ func (a *API) applyCRAttachments(row *roomJSON, crAtts []rooms.Attachment, detai
 	}
 	atts := make([]roomAttachmentJSON, 0, len(crAtts))
 	for _, at := range crAtts {
-		j := roomAttachmentJSON{BroadcastID: at.BroadcastID, Label: at.Label, Links: a.attachmentLinks(at.BroadcastID)}
+		j := roomAttachmentJSON{BroadcastID: at.BroadcastID, Label: at.Label, Links: a.watchLink(at.BroadcastID)}
 		if at.AttachedAt != nil {
 			j.AttachedAt = stamp(at.AttachedAt.Time)
 		}
@@ -210,9 +210,9 @@ func (a *API) roomLinks(displayCode string) *roomLinksJSON {
 	return &roomLinksJSON{Join: a.opts.Config.AppBaseURL + "/#/room/" + displayCode}
 }
 
-func (a *API) attachmentLinks(id string) *attachmentLinksJSON {
+func (a *API) watchLink(id string) *watchLinkJSON {
 	if a.opts.Config.AppBaseURL == "" || id == "" {
 		return nil
 	}
-	return &attachmentLinksJSON{Watch: a.opts.Config.AppBaseURL + "/#/view/" + id}
+	return &watchLinkJSON{Watch: a.opts.Config.AppBaseURL + "/#/view/" + id}
 }

@@ -499,9 +499,7 @@ func (a *API) handleScreeningTimeline(w http.ResponseWriter, r *http.Request) {
 			_, out.Live = snap.Broadcast(out.BroadcastID)
 		}
 	}
-	if base := cfg.AppBaseURL; base != "" && out.BroadcastID != "" {
-		out.Links = &watchLinkJSON{Watch: base + "/#/view/" + out.BroadcastID}
-	}
+	out.Links = a.watchLink(out.BroadcastID)
 	writeJSON(w, http.StatusOK, out)
 }
 
