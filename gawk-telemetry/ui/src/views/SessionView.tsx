@@ -13,6 +13,7 @@ import { ReportPanel } from '../components/Findings.tsx';
 import { SeverityBadge } from '../components/SeverityBadge.tsx';
 import { absoluteTime, clockTime, compactTime, dur, EMPTY, num, rangeLabel, timeZoneLabel } from '../lib/format.ts';
 import { download, sessionBundle, timelineToCsv } from '../lib/export.ts';
+import { toSpans } from '../lib/series.ts';
 import { useAnnotations } from '../lib/useAnnotations.ts';
 import { href, isSessionId, useDocumentTitle, useUrlState } from '../router/router.ts';
 import { fieldDoc, useMetaStore } from '../state/metaStore.ts';
@@ -568,17 +569,7 @@ function buildCharts(
 
   // Hidden-tab spans, folded from the boolean the same way the live view
   // shades them.
-  const hidden: Array<{ fromMs: number; toMs: number }> = [];
-  let runStart: number | null = null;
-  for (const p of tl.points) {
-    const on = p.documentHidden === 1;
-    if (on && runStart === null) runStart = at(p);
-    if (!on && runStart !== null) {
-      hidden.push({ fromMs: runStart, toMs: at(p) });
-      runStart = null;
-    }
-  }
-  if (runStart !== null && tl.points.length) hidden.push({ fromMs: runStart, toMs: at(tl.points[tl.points.length - 1]) });
+  const hidden = toSpans(tl.points.map((p) => [at(p), p.documentHidden === 1 ? 1 : 0]));
 
   // The session's own sampling cadence: the median gap between points. A
   // readout older than a couple of these is absent at the crosshair (UD9).
