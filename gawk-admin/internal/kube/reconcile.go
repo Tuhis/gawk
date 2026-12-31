@@ -250,11 +250,7 @@ func roomPayload(name string, seen roomSeen, summary string) json.RawMessage {
 	if seen.key != "" {
 		payload[store.PayloadRoomKey] = seen.key
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return raw
+	return store.EncodePayload(payload)
 }
 
 // Project writes one ban row's CR: upsert while it is active, delete once it

@@ -324,7 +324,7 @@ func BanPayload(b Ban, reason, summary string, enforcement EnforcementState) jso
 	if b.ExpiresAt != nil {
 		payload["expiresAt"] = b.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	return mustJSON(payload)
+	return EncodePayload(payload)
 }
 
 func scanBan(row pgx.Row) (Ban, error) {

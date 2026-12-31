@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -817,15 +816,12 @@ func (a *API) handleDeletePop(w http.ResponseWriter, r *http.Request) {
 // holds the pairing record and its status the link's addresses and the
 // credential; none of it is read here.
 func (a *API) recordPop(ctx context.Context, eventType, actor string, obj kube.PopObject) {
-	raw, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		store.PayloadSummary:        store.SummarizePop(eventType, obj.Name, actor),
 		store.PayloadPop:            obj.Name,
 		store.PayloadPopDisplayName: obj.Pop.Spec.DisplayName,
-	})
-	if err != nil {
-		raw = []byte(`{}`)
 	}
-	a.record(ctx, store.Event{Type: eventType, OccurredAt: a.now(), Actor: actor, Payload: raw})
+	a.record(ctx, store.Event{Type: eventType, OccurredAt: a.now(), Actor: actor, Payload: store.EncodePayload(payload)})
 }
 
 // popName reads the path's PoP name; a malformed one is a 404, since no such

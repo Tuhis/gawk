@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -670,14 +669,10 @@ func (a *API) recordRoom(ctx context.Context, eventType, actor string, obj kube.
 	if key := obj.Room.Status.Key; key != "" {
 		payload[store.PayloadRoomKey] = key
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		raw = []byte(`{}`)
-	}
 	a.record(ctx, store.Event{
 		Type:       eventType,
 		OccurredAt: a.now(),
 		Actor:      actor,
-		Payload:    raw,
+		Payload:    store.EncodePayload(payload),
 	})
 }

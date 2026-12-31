@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -781,7 +780,7 @@ func (a *API) recordRoomScreening(ctx context.Context, actor string, obj kube.Ro
 		Type:       store.EventRoomScreeningChanged,
 		OccurredAt: a.now(),
 		Actor:      actor,
-		Payload:    marshalPayload(payload),
+		Payload:    store.EncodePayload(payload),
 	})
 }
 
@@ -992,12 +991,4 @@ func (a *API) PruneScreening(ctx context.Context) {
 		a.log.Info("pruned screening data", "flags", n.Flags, "events", n.Events, "samples", n.Samples,
 			"sessions", n.Sessions, "olderThan", a.opts.Config.ScreeningSampleRetention.String())
 	}
-}
-
-func marshalPayload(v map[string]any) json.RawMessage {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return raw
 }

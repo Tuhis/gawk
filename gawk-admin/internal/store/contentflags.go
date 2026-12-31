@@ -455,7 +455,7 @@ func (s *Store) resolveFlagTx(ctx context.Context, tx pgx.Tx, f ContentFlag, res
 	}
 	if _, err := s.appendEventTx(ctx, tx, Event{
 		Type: EventContentFlagResolved, OccurredAt: now, Actor: actor,
-		BroadcastKey: out.BroadcastKey, BroadcastID: out.BroadcastID, Payload: mustJSON(payload),
+		BroadcastKey: out.BroadcastKey, BroadcastID: out.BroadcastID, Payload: EncodePayload(payload),
 	}, config); err != nil {
 		return ContentFlag{}, false, err
 	}
@@ -489,7 +489,7 @@ func (s *Store) appendFlagRaisedTx(ctx context.Context, tx pgx.Tx, f ContentFlag
 		extra[PayloadReturnedAfterReview] = true
 	}
 	payload := flagPayload(f, summary, extra)
-	ev.Payload = mustJSON(payload)
+	ev.Payload = EncodePayload(payload)
 	_, err := s.appendEventTx(ctx, tx, ev, config)
 	return err
 }
@@ -515,7 +515,10 @@ func rfc3339(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-func mustJSON(v any) json.RawMessage {
+// EncodePayload encodes an event payload. Every value in one is a string, a
+// number or JSON that already parsed, so the error path is unreachable — and
+// an empty payload beats losing the row if it ever is reached.
+func EncodePayload(v any) json.RawMessage {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return json.RawMessage(`{}`)
@@ -913,7 +916,7 @@ func (s *Store) RemindContentFlag(ctx context.Context, id int64, signal string, 
 	})
 	if _, err := s.appendEventTx(ctx, tx, Event{
 		Type: EventContentFlagReminded, OccurredAt: now, Actor: "system",
-		BroadcastKey: f.BroadcastKey, BroadcastID: f.BroadcastID, Payload: mustJSON(payload),
+		BroadcastKey: f.BroadcastKey, BroadcastID: f.BroadcastID, Payload: EncodePayload(payload),
 	}, config); err != nil {
 		return ContentFlag{}, false, fmt.Errorf("store: remind content flag: %w", err)
 	}
