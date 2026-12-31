@@ -503,21 +503,10 @@ func sendCommand(w io.Writer, cmd wire.RoomCommand) error {
 // skipped. onFirstState, when set, runs once, right after the first
 // RoomState is printed (-voice-join, -report).
 func pumpWith(stream io.Reader, enc *json.Encoder, errw io.Writer, onFirstState func(wire.RoomState) error) error {
-	var hdr [wire.RoomRecordHeaderSize]byte
 	for {
-		if _, err := io.ReadFull(stream, hdr[:]); err != nil {
-			return err
-		}
-		n, err := wire.ParseRoomRecordLength(hdr[:])
+		buf, err := wire.ReadRoomRecord(stream)
 		if err != nil {
 			return err
-		}
-		buf := make([]byte, n)
-		if _, err := io.ReadFull(stream, buf); err != nil {
-			return err
-		}
-		if len(buf) < 2 {
-			return wire.ErrBadRoomRecord
 		}
 		switch buf[1] {
 		case wire.TypeRoomState:

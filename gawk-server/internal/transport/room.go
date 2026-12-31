@@ -525,24 +525,12 @@ func (c *roomConn) Close(code uint32, reason string) {
 }
 
 // read returns the next framed message (Version ‖ Type ‖ payload) or an
-// error. The length prefix is validated before any allocation.
+// error.
 func (c *roomConn) read(ctx context.Context) ([]byte, error) {
 	if d, ok := ctx.Deadline(); ok {
 		_ = c.stream.SetReadDeadline(d)
 	} else {
 		_ = c.stream.SetReadDeadline(time.Time{})
 	}
-	var hdr [wire.RoomRecordHeaderSize]byte
-	if _, err := io.ReadFull(c.stream, hdr[:]); err != nil {
-		return nil, err
-	}
-	n, err := wire.ParseRoomRecordLength(hdr[:])
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(c.stream, buf); err != nil {
-		return nil, err
-	}
-	return buf, nil
+	return wire.ReadRoomRecord(c.stream)
 }

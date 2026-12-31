@@ -389,7 +389,7 @@ func (b *browser) hello(ticket []byte, flags uint8) {
 	b.writeRaw(msg)
 	go func() {
 		for {
-			rec, err := readRecord(str)
+			rec, err := wire.ReadRoomRecord(str)
 			if err != nil {
 				return
 			}

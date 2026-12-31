@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -181,6 +182,31 @@ func TestGoldenRoomRecord(t *testing.T) {
 	}
 	if _, err := AppendRoomRecord(nil, make([]byte, MaxRoomRecordSize+1)); !errors.Is(err, ErrBadRoomRecord) {
 		t.Fatalf("oversize append: %v", err)
+	}
+}
+
+func TestReadRoomRecord(t *testing.T) {
+	msg := mustHex(t, goldenRoomHelloHex)
+	stream := bytes.NewReader(append(mustHex(t, goldenRoomRecordHex), mustHex(t, goldenRoomRecordHex)...))
+	for range 2 {
+		got, err := ReadRoomRecord(stream)
+		if err != nil || !bytes.Equal(got, msg) {
+			t.Fatalf("ReadRoomRecord = %x, %v; want %x", got, err, msg)
+		}
+	}
+	for _, tc := range []struct {
+		name, hex string
+		want      error
+	}{
+		{"between records", "", io.EOF},
+		{"in the length", "00", io.ErrUnexpectedEOF},
+		{"in the message", goldenRoomRecordHex[:8], io.ErrUnexpectedEOF},
+		{"shorter than a type", "000101", ErrBadRoomRecord},
+		{"oversize", "ffff", ErrBadRoomRecord},
+	} {
+		if got, err := ReadRoomRecord(bytes.NewReader(mustHex(t, tc.hex))); !errors.Is(err, tc.want) || got != nil {
+			t.Errorf("%s: ReadRoomRecord = %x, %v; want %v", tc.name, got, err, tc.want)
+		}
 	}
 }
 

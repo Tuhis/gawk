@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"unicode/utf8"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
@@ -877,6 +878,25 @@ func ParseRoomRecordLength(hdr []byte) (int, error) {
 		return 0, fmt.Errorf("%w: length %d, want 2-%d", ErrBadRoomRecord, n, MaxRoomRecordSize)
 	}
 	return n, nil
+}
+
+// ReadRoomRecord reads one framed record from a room control stream and
+// returns its message (Version ‖ Type ‖ payload). The length is validated
+// before any allocation.
+func ReadRoomRecord(r io.Reader) ([]byte, error) {
+	var hdr [RoomRecordHeaderSize]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return nil, err
+	}
+	n, err := ParseRoomRecordLength(hdr[:])
+	if err != nil {
+		return nil, err
+	}
+	msg := make([]byte, n)
+	if _, err := io.ReadFull(r, msg); err != nil {
+		return nil, err
+	}
+	return msg, nil
 }
 
 // --- shared field helpers -------------------------------------------------

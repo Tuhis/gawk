@@ -303,7 +303,7 @@ func (s *sim) join(ctx context.Context) (*roomSession, error) {
 		r.close()
 		return nil, fmt.Errorf("send the hello: %w", err)
 	}
-	st, err := readRecord(stream)
+	st, err := wire.ReadRoomRecord(stream)
 	if err != nil {
 		r.close()
 		return nil, fmt.Errorf("read the first RoomState: %w", err)
@@ -343,30 +343,11 @@ func (r *roomSession) close() {
 	r.once.Do(func() { _ = r.sess.CloseWithError(0, "camsim left the room") })
 }
 
-func readRecord(stream io.Reader) ([]byte, error) {
-	var hdr [wire.RoomRecordHeaderSize]byte
-	if _, err := io.ReadFull(stream, hdr[:]); err != nil {
-		return nil, err
-	}
-	n, err := wire.ParseRoomRecordLength(hdr[:])
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(stream, buf); err != nil {
-		return nil, err
-	}
-	if len(buf) < 2 {
-		return nil, wire.ErrBadRoomRecord
-	}
-	return buf, nil
-}
-
 // pump forwards every event the relay sends; a RoomState resync and a kind
 // this build does not know are skipped.
 func (r *roomSession) pump() {
 	for {
-		buf, err := readRecord(r.stream)
+		buf, err := wire.ReadRoomRecord(r.stream)
 		if err != nil {
 			r.failed <- err
 			return

@@ -582,7 +582,7 @@ func (rc *roomClient) serve(sess RoomSession) (terminal bool) {
 	defer stopWatch()
 
 	for {
-		rec, err := readRoomRecord(str)
+		rec, err := wire.ReadRoomRecord(str)
 		if err != nil {
 			if rc.ctx.Err() != nil {
 				return true
@@ -778,24 +778,6 @@ func (rc *roomClient) send(msg []byte) error {
 func (rc *roomClient) fail(err error) {
 	rc.log.Warn("room session failed", "err", err)
 	rc.s.cb.roomError(err)
-}
-
-// readRoomRecord reads one framed record (Version ‖ Type ‖ payload). The
-// length is validated before any allocation.
-func readRoomRecord(r io.Reader) ([]byte, error) {
-	var hdr [wire.RoomRecordHeaderSize]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return nil, err
-	}
-	n, err := wire.ParseRoomRecordLength(hdr[:])
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return nil, err
-	}
-	return buf, nil
 }
 
 // roomCloseCode reads the close code a dead room session carries, if any —
