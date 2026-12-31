@@ -337,12 +337,9 @@ impl Supervisor {
     }
 
     /// Stops synchronously: the attempt is NULL when this returns.
-    pub fn stop(mut self) {
-        self.stopping.store(true, Ordering::Release);
-        let _ = self.stop_tx.send(Command::Stop);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+    /// The drop does the work, thread join included.
+    pub fn stop(self) {
+        drop(self);
     }
 }
 

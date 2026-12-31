@@ -133,14 +133,28 @@ pub(super) fn room_input_echo(input: &str) -> (String, bool) {
     }
 }
 
+/// The next broadcast joins no room: its code goes with the credentials
+/// stored for it.
+pub(super) fn clear_pending_room(cfg: &mut Config) {
+    cfg.room.clear();
+    cfg.room_attach_secret.clear();
+    cfg.room_creator_token.clear();
+    cfg.room_server.clear();
+}
+
+/// The code of the room we are in, or the one being joined.
+pub(super) fn current_room_code(sh: &Shell, ui: &MainWindow) -> String {
+    match &sh.room {
+        Some(s) => s.code.clone(),
+        None => ui.get_room_code().to_string(),
+    }
+}
+
 /// Clears the pending room when it is `code`: the room is gone for us.
 pub(super) fn forget_pending_room(sh: &mut Shell, code: &str) {
     let pending = parse_room_input(&sh.cfg.room).map(|r| r.code);
     if !code.is_empty() && pending.is_some_and(|p| p.eq_ignore_ascii_case(code)) {
-        sh.cfg.room.clear();
-        sh.cfg.room_attach_secret.clear();
-        sh.cfg.room_creator_token.clear();
-        sh.cfg.room_server.clear();
+        clear_pending_room(&mut sh.cfg);
         save_config(sh);
     }
 }
@@ -315,10 +329,7 @@ pub(super) fn store_room_choice(cfg: &mut Config, input: &RoomInput) -> (String,
 /// to the old room. A create is one-shot, so nothing takes its place.
 /// Returns whether it is a pending create (not live).
 pub(super) fn store_room_create(cfg: &mut Config, live: bool) -> bool {
-    cfg.room.clear();
-    cfg.room_attach_secret.clear();
-    cfg.room_creator_token.clear();
-    cfg.room_server.clear();
+    clear_pending_room(cfg);
     !live
 }
 
