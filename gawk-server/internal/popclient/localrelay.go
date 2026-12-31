@@ -2,8 +2,8 @@ package popclient
 
 import (
 	"os"
-	"unicode/utf8"
 
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -32,7 +32,7 @@ func (c *Client) LocalRelayInfo(publishID string) wire.LocalRelayInfo {
 			info.Name = h
 		}
 	}
-	info.Name = truncateUTF8(info.Name, wire.MaxRelayIdentityNameLen)
+	info.Name = poplink.TruncateUTF8(info.Name, wire.MaxRelayIdentityNameLen)
 	c.wall.fill(&info, publishID)
 	// A home origin the wire refuses (a misconfigured home) must not cost
 	// the whole notice: send it without the origin.
@@ -40,16 +40,4 @@ func (c *Client) LocalRelayInfo(publishID string) wire.LocalRelayInfo {
 		info.HomeOrigin = ""
 	}
 	return info
-}
-
-// truncateUTF8 cuts s to at most n bytes on a rune boundary.
-func truncateUTF8(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	s = s[:n]
-	for len(s) > 0 && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s
 }

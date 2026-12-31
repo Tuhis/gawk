@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
@@ -65,19 +66,9 @@ func (c *Client) legDial(ctx context.Context, target string, h http.Header) (tra
 // per field, the smaller non-zero value (zero is unlimited on both sides).
 func downlinkBudget(home pops.Budget, host config.Budget) transport.PopBudget {
 	return transport.PopBudget{
-		MaxMbps:    lowerOf(home.MaxMbps, host.Mbps),
-		MaxStreams: lowerOf(home.MaxStreams, host.Streams),
+		MaxMbps:    poplink.LowerLimit(home.MaxMbps, host.Mbps),
+		MaxStreams: poplink.LowerLimit(home.MaxStreams, host.Streams),
 	}
-}
-
-func lowerOf(a, b int) int {
-	switch {
-	case a <= 0:
-		return max(b, 0)
-	case b <= 0:
-		return a
-	}
-	return min(a, b)
 }
 
 // DownlinkUse is the downlink as the console and the stats record show it.

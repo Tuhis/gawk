@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/Tuhis/gawk/gawk-server/adminapi"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
@@ -86,15 +87,5 @@ func (l *link) adminState(p *pops.Pop) adminapi.PopState {
 // lowered is the effective ceiling: the CR's, lowered (never raised) by
 // the host's own budget. Zero is unlimited on either side.
 func lowered(ceiling, host pops.Budget) adminapi.BudgetUse {
-	return adminapi.BudgetUse{MaxMbps: minLimit(ceiling.MaxMbps, host.MaxMbps), MaxStreams: minLimit(ceiling.MaxStreams, host.MaxStreams)}
-}
-
-func minLimit(a, b int) int {
-	switch {
-	case a <= 0:
-		return max(b, 0)
-	case b <= 0:
-		return a
-	}
-	return min(a, b)
+	return adminapi.BudgetUse{MaxMbps: poplink.LowerLimit(ceiling.MaxMbps, host.MaxMbps), MaxStreams: poplink.LowerLimit(ceiling.MaxStreams, host.MaxStreams)}
 }
