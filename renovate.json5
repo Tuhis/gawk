@@ -61,6 +61,20 @@
 
   customManagers: [
     {
+      // The JDK in the runners' own image (runner-image.sh).
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/actions/android-container-setup/runner-image\\.sh$/"],
+      matchStrings: ["jdk=(?<depName>eclipse-temurin):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"],
+      datasourceTemplate: "docker",
+    },
+    {
+      // crane, which puts that image together: version and hash.
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/actions/android-container-setup/runner-image\\.sh$/"],
+      matchStrings: ["https://github\\.com/(?<depName>google/go-containerregistry)/releases/download/(?<currentValue>v[0-9.]+)/[^\\n]*\\ncrane_sha256=(?<currentDigest>[0-9a-f]{64})"],
+      datasourceTemplate: "github-release-attachments",
+    },
+    {
       // The dev stack's compose plugin on our own runners: version and hash.
       customType: "regex",
       managerFilePatterns: ["/^\\.github/actions/dev-stack-setup/action\\.yml$/"],

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # action.yml's one step; its header has the why. Runs from the repository
-# root, as root, in a job container.
+# root: as root in a job container, or as `runner` on our own runners, whose
+# image (runner-image.sh) has everything in directories of its own under /opt.
 set -euo pipefail
 here=$(dirname "$0")
 applied=/etc/gawk-android-ci/applied.sha256
@@ -17,7 +18,35 @@ same() { # same <file>...: the image was built from exactly these files
   done
 }
 
-export ANDROID_HOME="${ANDROID_HOME:-/opt/android}" RUSTUP_HOME=/opt/rustup
+export ANDROID_HOME="${ANDROID_HOME:-/opt/android}"
+
+if [ "$(id -u)" != 0 ]; then
+  # Nothing from the shared volume here: it all comes from the image, which only
+  # main's android-ci-image.yml publishes.
+  applied=/opt/android-tools/applied.sha256
+  if [ ! -f "$applied" ]; then
+    echo "::error::this runner's image has no Android toolchain. The pool is changing images: run the job again."
+    exit 1
+  fi
+  export JAVA_HOME=/opt/jdk PATH=/opt/jdk/bin:$PATH
+  same "$here/install-deps.sh" || sudo bash "$here/install-deps.sh"
+  same gawk-android/scripts/install-sdk.sh || bash gawk-android/scripts/install-sdk.sh
+  # Into the base's own RUSTUP_HOME and CARGO_HOME, where its rustup is.
+  same "$here/install-toolchain.sh" gawk-android/rust/rust-toolchain.toml || {
+    bash "$here/install-toolchain.sh" gawk-android/rust
+    rm -f /opt/android-tools/bin/cargo-ndk
+  }
+  printf '%s\n' /opt/jdk/bin /opt/android-tools/bin >> "$GITHUB_PATH"
+  {
+    echo "JAVA_HOME=$JAVA_HOME"
+    echo "CARGO_HOME=/opt/android-cargo"
+    echo "GRADLE_USER_HOME=/opt/android-gradle"
+  } >> "$GITHUB_ENV"
+  echo "The runner's own Android toolchain, with warm Cargo and Gradle homes."
+  exit 0
+fi
+
+export RUSTUP_HOME=/opt/rustup
 same "$here/install-deps.sh" || bash "$here/install-deps.sh"
 same gawk-android/scripts/install-sdk.sh || bash gawk-android/scripts/install-sdk.sh
 same "$here/install-toolchain.sh" gawk-android/rust/rust-toolchain.toml ||

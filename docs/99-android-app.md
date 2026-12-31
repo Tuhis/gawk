@@ -1077,6 +1077,11 @@ G8 (D21).
   once the `ANDROID_CI_IMAGE` repository variable names it, and in stock
   `ubuntu:26.04` otherwise. `android-container-setup` installs whatever the
   image lacks either way. `android.yml`'s header has the detail.
+  Since 2026-12-31 `gradle` and the new `checks` job (lint and licences,
+  split off so that the emulator doesn't wait for them) run without a
+  container when the runner's own image has the toolchain and warm Cargo and
+  Gradle homes: `gawk-android-ci`'s `runner-*` tags, which
+  `android-container-setup/runner-image.sh` makes.
 - **D22 — notices.** `gen-notices.py android` reads the Gradle runtime
   classpath's POM licences from a `runtimeLicenses` task, and `--check`
   gates them against the same allowlist. It is regenerated only when named,

@@ -11,6 +11,12 @@
 # ubuntu:26.04 nothing matches and everything is installed, which is the whole
 # rollback.
 #
+# THE RUNNER'S OWN IMAGE. On our runners `gradle` and `checks` run without a
+# container: runner-image.sh puts the same toolchain, and Cargo and Gradle homes
+# that have done this build before, on the image the ioio-k8s pool runs.
+# android.yml's `changes` looks whether its own runner has it. The same stale
+# rule applies. The rest of this header is about the container.
+#
 # THE SHARED CACHE. The self-hosted runners have a persistent CephFS volume at
 # /mnt/ci-cache, one directory per node (ioio actions-runners/ci-cache.yaml;
 # go-shared-cache's header has the background). A container job sees it only if

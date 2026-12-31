@@ -6,12 +6,13 @@
 #            lints from their own workspace), and two graph assertions: the
 #            engine's `self-update` is off (docs/67 D4's rule, D13) and libvpx
 #            is absent (OD14, D15).
-# `gradle`   the debug APK for both ABIs, the Kotlin unit tests, Android lint,
-#            the theme drift check, the Maven licences against the allowlist
-#            and the Android notices' freshness, and the APK as an artifact.
+# `gradle`   the debug APK for both ABIs, the Kotlin unit tests, the theme drift
+#            check, and the APK as an artifact.
 #            On a PR that moves the app's version (the release PR), also the
 #            release APK, unsigned: that build runs nowhere else before the
 #            release itself.
+# `checks`   Android lint, the Maven licences against the allowlist and the
+#            Android notices' freshness.
 # `emulator` an API 34 x86_64 emulator with KVM: the decode fixtures through
 #            MediaCodec (G7's "Rust tests on recorded streams"), then the
 #            synthetic broadcast to a relay built in the job, through a relay
@@ -28,12 +29,14 @@
 # green.
 #
 # A change to the relay alone (gawk-server outside wire/) triggers this for the
-# emulator job, which runs that relay: `rust` and `release` are skipped, and
-# `gradle` only builds the APK the emulator installs.
+# emulator job, which runs that relay: `rust`, `checks` and `release` are
+# skipped, and `gradle` only builds the APK the emulator installs.
 #
-# `rust`, `gradle` and `release` run in a container on the self-hosted runners
-# (OD12). The emulator needs /dev/kvm, which the self-hosted pods don't expose,
-# so that one job runs on GitHub-hosted ubuntu-latest unless
+# `rust`, `gradle`, `checks` and `release` run on the self-hosted runners (OD12),
+# in a container; `gradle` and `checks` without one when the runner's own image
+# has the toolchain (android-container-setup/runner-image.sh). The emulator
+# needs /dev/kvm, which the self-hosted pods don't expose, so that one job runs
+# on GitHub-hosted ubuntu-latest unless
 # ANDROID_EMULATOR_RUNNER names a pool that has it (OD12; recorded in docs/99
 # §12).
 #
@@ -140,6 +143,7 @@ jobs:
       apk_name: ${{ steps.apk.outputs.name }}
       apk_run: ${{ steps.apk.outputs.run }}
       image: ${{ steps.pin.outputs.image }}
+      on_runner: ${{ steps.runner.outputs.on_runner }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -206,6 +210,14 @@ jobs:
             run=$(bash .github/scripts/android-apk.sh find "$name")
           fi
           echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+      # Every runner of the pool has the same image, so this one answers for the
+      # jobs after it.
+      - name: Does the runner itself have the Android toolchain?
+        id: runner
+        run: |
+          on_runner=false
+          if [ -f /opt/android-tools/applied.sha256 ]; then on_runner=true; fi
+          echo "on_runner=$on_runner" | tee -a "$GITHUB_OUTPUT"
       # The registry cache takes anonymous writes from every runner pod, so a
       # tag there proves nothing. GHCR says which digest `latest` is, and
       # docker refuses any other content for it, wherever the bytes come from.
@@ -303,8 +315,9 @@ jobs:
       needs.changes.outputs.version_moved == 'true'
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      # Both are explained in the header.
-      image: ${{ needs.changes.outputs.image || 'ubuntu:26.04' }}
+      # None (an empty name) on a runner that has the toolchain; else the
+      # header's.
+      image: ${{ needs.changes.outputs.on_runner != 'true' && (needs.changes.outputs.image || 'ubuntu:26.04') || '' }}
       volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
     defaults:
       run:
@@ -350,13 +363,17 @@ jobs:
       # assembleDebugAndroidTest compiles the instrumented UI tests (R100's
       # SafetyUiTest among them), which nothing here runs on a device: a
       # test that does not compile must still fail the PR.
-      - name: Build, unit tests and lint
+      #
+      # --build-cache: the runner image's Gradle home holds the outputs of
+      # main's build, and Gradle takes one only for identical inputs. --rerun:
+      # the unit tests run every time all the same.
+      - name: Build and unit tests
         if: needs.changes.outputs.app == 'true'
-        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
+        run: ./gradlew --no-daemon --build-cache assembleDebug assembleDebugAndroidTest testDebugUnitTest --rerun
 
       - name: Build the emulator's APK (a relay-only change)
         if: needs.changes.outputs.app != 'true' && needs.changes.outputs.release_pr != 'true'
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon --build-cache assembleDebug
 
       # Unsigned: this job never sees the release key. On a push the `release`
       # job builds the real one.
@@ -366,6 +383,49 @@ jobs:
           ./gradlew --no-daemon assembleRelease
           ls -l app/build/outputs/apk/release/app-release-unsigned.apk
 
+      - uses: actions/upload-artifact@v7
+        if: needs.changes.outputs.release_pr != 'true'
+        with:
+          name: ${{ needs.changes.outputs.apk_name }}
+          path: gawk-android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+  # Beside `gradle`, so that the emulator doesn't wait for it: lint alone takes
+  # about a minute.
+  checks:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container:
+      # None (an empty name) on a runner that has the toolchain; else the
+      # header's.
+      image: ${{ needs.changes.outputs.on_runner != 'true' && (needs.changes.outputs.image || 'ubuntu:26.04') || '' }}
+      volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
+    defaults:
+      run:
+        working-directory: gawk-android
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/android-container-setup
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-android/rust/Cargo.lock
+      # Lint reads the app's classes, so it needs the Rust core's bindings: the
+      # same step as `gradle`'s, and as there KEEP IT BEFORE THE FIRST `gradlew`.
+      - name: The Rust core, before Gradle
+        uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+          run: |
+            cd gawk-android/rust
+            cargo ndk --platform 34 -o "$RUNNER_TEMP/core-libs" -t arm64-v8a -t x86_64 \
+              build --locked -p gawk-android-core --release
+            cargo build --locked -p uniffi-bindgen
+
+      - name: Lint
+        run: ./gradlew --no-daemon --build-cache lintDebug
+
       # D22: the Gradle dependencies' licences, against the same allowlist
       # as everything else, and D23's notices file still what the generator
       # writes for the Rust core and those dependencies. The task's report is
@@ -374,7 +434,6 @@ jobs:
       # Rust bump; this is where a stale report is caught. ci.yml's
       # licenses-fresh checks the notices against the committed report.
       - name: Maven licences are on the allowlist; the report and notices are fresh
-        if: needs.changes.outputs.app == 'true'
         run: |
           # No .git here (the checkout is an archive): compare with copies.
           cp app/runtime-licenses.json "$RUNNER_TEMP/runtime-licenses.committed.json"
@@ -404,16 +463,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - uses: actions/upload-artifact@v7
-        if: needs.changes.outputs.release_pr != 'true'
-        with:
-          name: ${{ needs.changes.outputs.apk_name }}
-          path: gawk-android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
-
-      # Only the full build: a relay-only one downloads part of the set.
+      # Here, not in `gradle`: a set saved without lint's own dependencies would
+      # never get them. This one lacks only what the unit tests add.
       - name: Save the Gradle downloads for the next jobs
-        if: needs.changes.outputs.app == 'true'
         run: bash ../.github/actions/android-container-setup/save-gradle.sh
 
   emulator:
@@ -532,7 +584,7 @@ jobs:
 
   release:
     if: github.event_name != 'pull_request' && needs.changes.outputs.version_moved == 'true'
-    needs: [changes, rust, gradle]
+    needs: [changes, rust, gradle, checks]
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
       # This job holds the signing key, which can't be replaced, so it trusts

@@ -297,7 +297,7 @@ TOOLS = REPO / "tools" / "licenses"
 # build/, the Android file was left out of the default run, and every Rust
 # bump that reached gawk-android/rust/Cargo.lock (tokio, lock file
 # maintenance) failed android.yml's freshness check (PRs #1069, #1070).
-# android.yml's gradle job re-runs the task and fails if this file is stale,
+# android.yml's checks job re-runs the task and fails if this file is stale,
 # so a Gradle dependency bump still needs the task run by hand.
 MAVEN_REPORT = REPO / "gawk-android" / "app" / "runtime-licenses.json"
 
@@ -988,7 +988,7 @@ COMPONENTS = {
     # dependencies. Shown in the app under Settings → Open-source licences.
     # The Gradle half comes from the committed MAVEN_REPORT, so the default
     # run (Renovate's, licenses-fresh's) regenerates this file too, and
-    # android.yml's gradle job checks that report against Gradle.
+    # android.yml's checks job checks that report against Gradle.
     "android": dict(
         path="gawk-android",
         title="gawk-android",
@@ -1123,7 +1123,7 @@ def report_failures(failures: list[str], checked: int, what: str) -> int:
 
 
 def check_android() -> int:
-    """Only the Android app's Maven dependencies (android.yml's gradle job,
+    """Only the Android app's Maven dependencies (android.yml's checks job,
     which has a fresh Gradle report and no Go or npm toolchain)."""
     failures: list[str] = []
     return report_failures(failures, check_maven(failures), "Maven")
