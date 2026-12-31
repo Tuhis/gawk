@@ -1055,7 +1055,7 @@ G8 (D21).
   it is the call's loop (R94), and Android gets a watch-only `RoomWatch`
   over the same engine session, since calls are out of scope (§6). The rung
   and the resampler moved. `refuses_identity` and `end_reason` are new
-  shared exports Kotlin uses; iOS's Swift keeps its own copy for now.
+  shared exports Kotlin and Swift use.
 - **D13 — the verifier's Kotlin component** comes from the crate's
   GitHub-hosted Maven repository (`org.rustls:rustls-platform-verifier`),
   at the `rustls-platform-verifier-android` version in `Cargo.lock`, not a
