@@ -170,8 +170,8 @@ func TestAdminBroadcastsCarriesRawAndObfuscatedIDs(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.Schema != SchemaAdminBroadcasts {
-		t.Errorf("schema = %q, want %q", got.Schema, SchemaAdminBroadcasts)
+	if got.Schema != adminapi.SchemaBroadcasts {
+		t.Errorf("schema = %q, want %q", got.Schema, adminapi.SchemaBroadcasts)
 	}
 	if got.Pod != "gawk-server-abc123" {
 		t.Errorf("pod = %q, want the injected pod name", got.Pod)
@@ -301,7 +301,7 @@ func TestAdminRoomsRoute(t *testing.T) {
 		if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if got.Schema != SchemaAdminRooms || got.Pod != "gawk-server-abc123" || len(got.Rooms) != 1 {
+		if got.Schema != adminapi.SchemaRooms || got.Pod != "gawk-server-abc123" || len(got.Rooms) != 1 {
 			t.Fatalf("response = %+v", got)
 		}
 		rm := got.Rooms[0]
@@ -389,8 +389,8 @@ func TestAdminConfigRoute(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.Schema != SchemaAdminConfig {
-		t.Errorf("schema = %q, want %q", got.Schema, SchemaAdminConfig)
+	if got.Schema != adminapi.SchemaConfig {
+		t.Errorf("schema = %q, want %q", got.Schema, adminapi.SchemaConfig)
 	}
 	if got.Version != "test-version" || got.Pod != "gawk-server-abc123" {
 		t.Errorf("pod/version = %q/%q, want the injected values", got.Pod, got.Version)
