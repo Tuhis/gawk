@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/live"
@@ -1874,20 +1875,5 @@ func triBoolOf(r *http.Request, key string) *bool {
 // SplitCSV splits a comma-separated `fields` argument, dropping empty parts.
 // The HTTP API and the MCP tool share it, so both read a list the same way.
 func SplitCSV(s string) []string {
-	var out []string
-	cur := ""
-	for i := 0; i < len(s); i++ {
-		if s[i] == ',' {
-			if cur != "" {
-				out = append(out, cur)
-			}
-			cur = ""
-			continue
-		}
-		cur += string(s[i])
-	}
-	if cur != "" {
-		out = append(out, cur)
-	}
-	return out
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' })
 }
