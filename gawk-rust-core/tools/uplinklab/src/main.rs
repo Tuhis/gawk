@@ -11,11 +11,14 @@
 //! pending slot). Every event is logged with the host wall clock in ns so the
 //! receiver's log (gawk-server/cmd/gawk-uplinklab) lines up with it.
 
+mod common;
+
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+use common::{Log, load_trace, log_line, now_ns};
 use gawk_wire as wire;
 use tokio::sync::{Notify, mpsc, watch};
 use wtransport::config::QuicTransportConfig;
@@ -26,13 +29,6 @@ const KEYFRAME_WRITE_CANCEL_AGE: Duration = Duration::from_secs(2);
 const CARRIER_EXPIRED_CODE: u32 = 2;
 /// How long a retired carrier has, after its FIN, to be fully acknowledged.
 const CARRIER_RETIRE_GRACE: Duration = Duration::from_millis(150);
-
-fn now_ns() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos() as i64
-}
 
 struct Args {
     url: String,
@@ -85,28 +81,6 @@ fn parse_args() -> Args {
         "--mode is datagram or carrier"
     );
     a
-}
-
-type Log = Arc<Mutex<BufWriter<File>>>;
-
-fn log_line(log: &Log, line: String) {
-    let mut w = log.lock().unwrap();
-    let _ = writeln!(w, "{line}");
-}
-
-/// `size,flags` per frame, as `ffprobe -show_entries packet=size,flags`
-/// prints them; `K` in the flags marks a keyframe.
-fn load_trace(path: &str) -> Vec<(usize, bool)> {
-    let text = std::fs::read_to_string(path).expect("trace");
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| {
-            let mut it = l.split(',');
-            let size: usize = it.next().unwrap().trim().parse().unwrap();
-            let flags = it.next().unwrap_or("");
-            (size.max(1), flags.contains('K'))
-        })
-        .collect()
 }
 
 async fn connect(

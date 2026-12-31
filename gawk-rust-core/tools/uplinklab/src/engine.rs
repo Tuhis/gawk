@@ -29,12 +29,15 @@
 //! controller's estimate sampled every 20 ms over it — the pacing rate and
 //! the window over smoothed RTT, min / median / max of each (docs/85 §2).
 
+mod common;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use common::{Log, load_trace, log_line, now_ns};
 use gawk_engine::carrier::Delivery;
 use gawk_engine::clock::MonotonicClock;
 use gawk_engine::media::{
@@ -50,20 +53,6 @@ use gawk_engine::stats::Stats;
 use gawk_engine::transport::{Congestion, WtSession, dial_publish};
 use gawk_engine::uplink::UplinkMonitor;
 use gawk_wire as wire;
-
-fn now_ns() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos() as i64
-}
-
-type Log = Arc<Mutex<BufWriter<File>>>;
-
-fn log_line(log: &Log, line: String) {
-    let mut w = log.lock().unwrap();
-    let _ = writeln!(w, "{line}");
-}
 
 struct Args {
     url: String,
@@ -121,21 +110,6 @@ fn parse_args() -> Args {
     }
     assert!(!a.trace.is_empty(), "--trace is required");
     a
-}
-
-/// `size,flags` per frame, as `ffprobe -show_entries packet=size,flags`
-/// prints them; `K` in the flags marks a keyframe.
-fn load_trace(path: &str) -> Vec<(usize, bool)> {
-    let text = std::fs::read_to_string(path).expect("trace");
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| {
-            let mut it = l.split(',');
-            let size: usize = it.next().unwrap().trim().parse().unwrap();
-            let flags = it.next().unwrap_or("");
-            (size.max(1), flags.contains('K'))
-        })
-        .collect()
 }
 
 /// What the engine emitted for each delta: its data chunk count and parity
