@@ -13,7 +13,6 @@ import (
 
 	"github.com/quic-go/webtransport-go"
 
-	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -271,35 +270,17 @@ func (s *Server) PopServesDownlink(pop, id string) bool {
 }
 
 // handleInternalPopLeg is /internal/pop/{name}?leg={id}, the link home's
-// half: the PSK and proto are checked (handleInternalPop), then the
-// generation fence as for a want — 404 when this pod does not hold the
-// link, 409 for a stale generation — and the cap (429 "downlink-limit").
+// half: handleInternalPop has checked the PSK, the proto and the generation
+// fence (held is the link's generation here), and this adds the cap (429
+// "downlink-limit").
 // The slot is the upgraded session: it ends when the asking pod closes it
 // or goes silent past the idle timeout, or when this pod stops holding the
 // link (closed with 4003, so the asker takes its slot at the new holder).
-func (s *Server) handleInternalPopLeg(w http.ResponseWriter, r *http.Request, pop string, q url.Values) {
+func (s *Server) handleInternalPopLeg(w http.ResponseWriter, r *http.Request, home PopHome, pop string, held int64, id string) {
 	const route = "internal_pop"
-	home := s.popHomeOrNil()
-	id, err := broadcastid.Normalize(q.Get("leg"))
-	if home == nil || err != nil || pop == "" {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	held, ok := home.HoldsLink(pop)
-	if !ok {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if gen, err := strconv.ParseInt(q.Get("gen"), 10, 64); err != nil || gen != held {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		w.WriteHeader(http.StatusConflict)
-		return
-	}
 	// The asker's limit is the Pop's spec as its informer reads it; both
 	// pods read the same CR.
-	limit, _ := strconv.Atoi(q.Get("max"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("max"))
 	slot, err := s.acquireLocalPopLegSlot(home, pop, held, id, limit)
 	if err != nil {
 		s.metrics.Connection(route, metrics.OutcomeLimitRejected)
