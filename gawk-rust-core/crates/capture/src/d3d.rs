@@ -320,21 +320,7 @@ impl Converter {
                 (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
                 0,
             )?;
-            let view = unsafe {
-                let mut view = None;
-                self.video.CreateVideoProcessorOutputView(
-                    &tex,
-                    &self.enumerator,
-                    &D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                        ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                        Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                            Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-                        },
-                    },
-                    Some(&mut view),
-                )?;
-                view.expect("output view create succeeded without a view")
-            };
+            let view = self.output_view(&tex)?;
             self.ring.push((tex, view));
         }
         let i = self.ring_next % self.ring.len();
@@ -366,21 +352,7 @@ impl Converter {
             D3D11_BIND_RENDER_TARGET.0 as u32,
             0,
         )?;
-        let out_view = unsafe {
-            let mut view = None;
-            self.video.CreateVideoProcessorOutputView(
-                &target,
-                &self.enumerator,
-                &D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                    ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                        Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-                    },
-                },
-                Some(&mut view),
-            )?;
-            view.expect("output view create succeeded without a view")
-        };
+        let out_view = self.output_view(&target)?;
         let input_view = self.input_view(input)?;
         self.blt(&input_view, &out_view, None)?;
 
@@ -433,6 +405,24 @@ impl Converter {
                 Some(&mut view),
             )?;
             Ok(view.expect("input view create succeeded without a view"))
+        }
+    }
+
+    fn output_view(&self, output: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorOutputView> {
+        unsafe {
+            let mut view = None;
+            self.video.CreateVideoProcessorOutputView(
+                output,
+                &self.enumerator,
+                &D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                    ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                        Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+                    },
+                },
+                Some(&mut view),
+            )?;
+            Ok(view.expect("output view create succeeded without a view"))
         }
     }
 
