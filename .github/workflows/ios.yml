@@ -28,8 +28,8 @@
 # desktop and rust-core ones. assets/icon/** is here
 # because the app builds the icon catalogs tools/icon writes there
 # (docs/70 K13), and global.css and main.slint because Theme.swift copies
-# their tokens (K10's drift check). release-please-config.json is watched
-# for the lock-bump guard (uniffi-bindgen/tests/release_config.rs).
+# their tokens (K10's drift check, half of it in tools/theme).
+# release-please-config.json is watched for the lock-bump guard (uniffi-bindgen/tests/release_config.rs).
 name: ios
 
 on:
@@ -44,6 +44,7 @@ on:
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
+      - "tools/theme/**"
       - "release-please-config.json"
       - ".github/workflows/ios.yml"
       - ".github/actions/pr-tested/**"
@@ -57,6 +58,7 @@ on:
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
+      - "tools/theme/**"
       - "release-please-config.json"
       - ".github/workflows/ios.yml"
       - ".github/actions/pr-tested/**"

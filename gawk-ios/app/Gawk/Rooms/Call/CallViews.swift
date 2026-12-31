@@ -69,13 +69,10 @@ struct CallBar: View {
                     if isCall {
                         callControls(voiceCapable: voiceCapable, camerasCapable: camerasCapable)
                     } else if call.inVoice {
-                        inCall(camerasCapable: camerasCapable)
+                        inCall
                     } else {
                         if voiceCapable {
                             joinButton(available: room?.voiceAvailable == true)
-                        }
-                        if camerasCapable {
-                            cameraButton
                         }
                     }
                 }
@@ -110,7 +107,7 @@ struct CallBar: View {
                     Task { await call.unmute() }
                 }
             } else if call.talkMode == .pushToTalk {
-                pushToTalk
+                pushToTalk(height: Self.size, padding: 18)
             } else {
                 CallCircle(
                     systemImage: call.voice.muted ? "mic.slash.fill" : "mic.fill",
@@ -204,12 +201,12 @@ struct CallBar: View {
         .accessibilityIdentifier("call.\(id)")
     }
 
-    private var pushToTalk: some View {
+    private func pushToTalk(height: CGFloat, padding: CGFloat) -> some View {
         Text(call.sending ? "Talking…" : "Hold to talk")
             .font(.body.weight(.semibold))
             .foregroundStyle(Theme.text)
-            .padding(.horizontal, 18)
-            .frame(height: Self.size)
+            .padding(.horizontal, padding)
+            .frame(height: height)
             .glassEffect(call.sending ? .regular.tint(Theme.ok) : .regular, in: .capsule)
             .glassEffectID("mic", in: glass)
             .contentShape(.capsule)
@@ -268,17 +265,7 @@ struct CallBar: View {
         .accessibilityIdentifier("call.join")
     }
 
-    private var cameraButton: some View {
-        CallCircle(
-            systemImage: call.cameraOn ? "video.fill" : "video.slash.fill",
-            label: call.cameraOn ? "Turn camera off" : "Turn camera on",
-            id: "camera", namespace: glass
-        ) {
-            Task { await call.setCamera(!call.cameraOn) }
-        }
-    }
-
-    @ViewBuilder private func inCall(camerasCapable: Bool) -> some View {
+    @ViewBuilder private var inCall: some View {
         if call.voice.listenOnly {
             Label("Listening only", systemImage: "headphones")
                 .font(.footnote.weight(.semibold))
@@ -289,20 +276,7 @@ struct CallBar: View {
                 .glassEffectID("mic", in: glass)
                 .accessibilityIdentifier("call.listening")
         } else if call.talkMode == .pushToTalk {
-            Text(call.sending ? "Talking…" : "Hold to talk")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Theme.text)
-                .padding(.horizontal, 20)
-                .frame(height: 52)
-                .glassEffect(call.sending ? .regular.tint(Theme.ok) : .regular, in: .capsule)
-                .glassEffectID("mic", in: glass)
-                .contentShape(.capsule)
-                .onLongPressGesture(minimumDuration: 0, maximumDistance: .infinity, perform: {}) { pressing in
-                    call.setTalking(pressing)
-                }
-                .accessibilityLabel("Hold to talk")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("call.ptt")
+            pushToTalk(height: 52, padding: 20)
         } else {
             CallCircle(
                 systemImage: call.voice.muted ? "mic.slash.fill" : "mic.fill",
@@ -310,15 +284,6 @@ struct CallBar: View {
                 tint: call.voice.muted ? Theme.live.opacity(0.55) : (call.sending ? Theme.ok.opacity(0.55) : nil),
                 id: "mic", namespace: glass
             ) { call.toggleMute() }
-        }
-        if camerasCapable {
-            cameraButton
-            if call.cameraOn, CameraCapture.canSwitch {
-                CallCircle(
-                    systemImage: "arrow.triangle.2.circlepath.camera.fill", label: "Switch camera",
-                    id: "switch", namespace: glass
-                ) { call.switchCamera() }
-            }
         }
         CallCircle(
             systemImage: call.voice.deafened ? "speaker.slash.fill" : "speaker.wave.2.fill",

@@ -558,28 +558,13 @@ struct RoomPlayerScreen: View {
     private func grid(_ model: RoomPlayerModel, landscape: Bool) -> some View {
         let tiles = model.tiles
         let n = Self.columns(count: tiles.count, landscape: landscape, wide: sizeClass == .regular)
-        return VStack(spacing: 8) {
+        return tiled(model, landscape: landscape, id: "room.grid") {
             RoomGridLayout(columns: n, spacing: 2) {
                 ForEach(tiles, id: \.broadcastId) { tile in
                     RoomTileView(tile: tile, model: model, controls: controls)
                 }
             }
-            if tiles.count > RoomPlayerModel.maxPlaying {
-                Text("Four play at once. Tap a paused stream to play it instead.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("room.hint")
-            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(edges: landscape ? .all : [])
-        .contentShape(.rect)
-        .onTapGesture { controls.toggle() }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("room.grid")
     }
 
     /// R83 Fit (docs/87): every stream at its own shape, placed by
@@ -587,14 +572,24 @@ struct RoomPlayerScreen: View {
     private func fit(_ model: RoomPlayerModel, landscape: Bool) -> some View {
         let tiles = model.tiles
         let aspects = model.aspects
-        return VStack(spacing: 8) {
+        return tiled(model, landscape: landscape, id: "room.fit") {
             RoomFitLayout(aspects: aspects, spacing: 2) {
                 ForEach(tiles, id: \.broadcastId) { tile in
                     RoomTileView(tile: tile, model: model, controls: controls)
                 }
             }
             .animation(.snappy, value: aspects)
-            if tiles.count > RoomPlayerModel.maxPlaying {
+        }
+    }
+
+    /// What Grid and Fit share around their tiles: the hint above four
+    /// streams, and a tap anywhere for the controls.
+    private func tiled<Tiles: View>(
+        _ model: RoomPlayerModel, landscape: Bool, id: String, @ViewBuilder tiles: () -> Tiles
+    ) -> some View {
+        VStack(spacing: 8) {
+            tiles()
+            if model.tiles.count > RoomPlayerModel.maxPlaying {
                 Text("Four play at once. Tap a paused stream to play it instead.")
                     .font(.footnote)
                     .foregroundStyle(Theme.muted)
@@ -609,7 +604,7 @@ struct RoomPlayerScreen: View {
         .contentShape(.rect)
         .onTapGesture { controls.toggle() }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("room.fit")
+        .accessibilityIdentifier(id)
     }
 
     private func focus(_ model: RoomPlayerModel, landscape: Bool) -> some View {

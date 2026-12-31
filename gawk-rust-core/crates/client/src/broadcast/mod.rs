@@ -998,8 +998,7 @@ fn room_needs_key(s: &RoomSummary, attached: bool) -> bool {
 /// (404), the token was refused (403), the slot is taken (409) or an
 /// operator ended it (451). The app forgets the stored identity, so the
 /// next start mints a new code. 401 is a wrong secret and 429 a full
-/// server; the identity may still be good. (The iOS app's Swift says the
-/// same; the Android app reads it from here.)
+/// server; the identity may still be good.
 #[uniffi::export]
 pub fn refuses_identity(reclaim_status: Option<u16>) -> bool {
     matches!(reclaim_status, Some(403 | 404 | 409 | 451))
