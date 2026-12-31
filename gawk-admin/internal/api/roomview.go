@@ -14,7 +14,6 @@ package api
 import (
 	"context"
 	"sort"
-	"time"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/kube"
 	"github.com/Tuhis/gawk/gawk-admin/internal/relayscan"
@@ -110,10 +109,10 @@ func (a *API) mergeRooms(list []kube.RoomObject, view liveView, detail bool) []r
 		}
 		row := roomJSON{
 			Name: l.Code, Kind: l.Kind, Code: l.DisplayCode, DisplayName: l.DisplayName,
-			HomeHolder: l.Pod, Key: l.Key, CreatedAt: formatTime(l.CreatedAt),
+			HomeHolder: l.Pod, Key: l.Key, CreatedAt: stamp(l.CreatedAt),
 		}
 		if l.EmptySince != nil {
-			row.EmptySince = formatTime(*l.EmptySince)
+			row.EmptySince = stamp(*l.EmptySince)
 		}
 		a.applyLive(&row, l, detail)
 		out = append(out, row)
@@ -163,7 +162,7 @@ func (a *API) applyLive(row *roomJSON, l relayscan.RoomAggregate, detail bool) {
 		live, viewers := at.Live, at.Viewers
 		atts = append(atts, roomAttachmentJSON{
 			BroadcastID: at.BroadcastID, Label: at.Label, Live: &live, Viewers: &viewers,
-			AttachedAt: formatTime(at.AttachedAt), Links: a.attachmentLinks(at.BroadcastID),
+			AttachedAt: stamp(at.AttachedAt), Links: a.attachmentLinks(at.BroadcastID),
 		})
 	}
 	parts := make([]roomParticipantJSON, 0, len(l.Participants))
@@ -194,7 +193,7 @@ func (a *API) applyCRAttachments(row *roomJSON, crAtts []rooms.Attachment, detai
 	for _, at := range crAtts {
 		j := roomAttachmentJSON{BroadcastID: at.BroadcastID, Label: at.Label, Links: a.attachmentLinks(at.BroadcastID)}
 		if at.AttachedAt != nil {
-			j.AttachedAt = formatTime(at.AttachedAt.Time)
+			j.AttachedAt = stamp(at.AttachedAt.Time)
 		}
 		atts = append(atts, j)
 	}
@@ -216,11 +215,4 @@ func (a *API) attachmentLinks(id string) *attachmentLinksJSON {
 		return nil
 	}
 	return &attachmentLinksJSON{Watch: a.opts.Config.AppBaseURL + "/#/view/" + id}
-}
-
-func formatTime(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }
