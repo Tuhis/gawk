@@ -93,7 +93,7 @@
 // 2-core CI runner cannot promise 30 fps, but it can promise that frames
 // arrive, decode, and render, and that drops stay bounded.
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import dgram from 'node:dgram';
 import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -101,6 +101,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { PNG } from 'pngjs';
+import { launcher, pollFor, systemChromePath, waitForHttp } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // Overridable so CI steps running both modes keep their failure artifacts
@@ -286,37 +287,11 @@ function fail(msg) {
   throw new Error(msg);
 }
 
-function chromePath() {
-  const candidates = process.env.GAWK_E2E_CHROME
-    ? [process.env.GAWK_E2E_CHROME]
-    : [
-        '/usr/bin/google-chrome',
-        '/usr/bin/google-chrome-stable',
-        '/usr/bin/chromium',
-        '/usr/bin/chromium-browser',
-      ];
-  for (const c of candidates) if (existsSync(c)) return c;
-  fail(`no Chrome found (tried ${candidates.join(', ')}); set GAWK_E2E_CHROME`);
-}
+const launchLogged = launcher(OUT, children);
 
-// Spawns a child whose stdout+stderr stream to out/<name>.log and into an
-// in-memory buffer that waitForLine() greps.
-function launch(name, cmd, args, opts = {}) {
-  const logPath = join(OUT, `${name}.log`);
-  writeFileSync(logPath, `$ ${cmd} ${args.join(' ')}\n`);
-  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
-  const entry = { name, child, buf: '', exited: null };
-  const sink = (chunk) => {
-    entry.buf += chunk;
-    appendFileSync(logPath, chunk);
-  };
-  child.stdout.on('data', sink);
-  child.stderr.on('data', sink);
-  child.on('exit', (code, signal) => {
-    entry.exited = { code, signal };
-    log(`${name} exited (code=${code} signal=${signal})`);
-  });
-  children.push(entry);
+function launch(name, cmd, args, opts) {
+  const entry = launchLogged(name, cmd, args, opts);
+  entry.child.on('exit', (code, signal) => log(`${name} exited (code=${code} signal=${signal})`));
   return entry;
 }
 
@@ -329,29 +304,6 @@ async function waitForLine(entry, regex, timeoutMs, what) {
     await sleep(100);
   }
   fail(`timeout waiting for ${what} from ${entry.name}`);
-}
-
-async function waitForHttp(url, timeoutMs, what) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const rsp = await fetch(url);
-      if (rsp.ok) return;
-    } catch {
-      // not up yet
-    }
-    await sleep(200);
-  }
-  fail(`timeout waiting for ${what} at ${url}`);
-}
-
-async function pollFor(fn, timeoutMs, intervalMs, what) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await fn()) return;
-    await sleep(intervalMs);
-  }
-  fail(`timeout waiting for ${what}`);
 }
 
 function cleanup() {
@@ -511,7 +463,7 @@ function assertNonBlack(pngBuffer) {
 
 function launchBrowser(extraArgs = []) {
   return chromium.launch({
-    executablePath: chromePath(),
+    executablePath: systemChromePath(),
     headless: true,
     // The sandbox needs user namespaces the runner/container may not have;
     // this is a test harness, not a browsing session.

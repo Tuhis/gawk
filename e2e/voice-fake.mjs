@@ -6,31 +6,9 @@
 // VoiceJoin) and a bridge voice session (`/voice`: answers the VoiceHello
 // with VoiceState and loops every VoiceFrame back as another speaker's).
 
-import { existsSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const PIN = 'ab'.repeat(32);
-
-// A Chrome/Chromium executable: GAWK_E2E_CHROME, the usual system paths,
-// then Playwright's cached Chromium; null when there is none.
-export function chromePath() {
-  const fixed = process.env.GAWK_E2E_CHROME
-    ? [process.env.GAWK_E2E_CHROME]
-    : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
-  for (const c of fixed) if (existsSync(c)) return c;
-  const cache = join(homedir(), '.cache', 'ms-playwright');
-  if (existsSync(cache)) {
-    for (const d of readdirSync(cache).filter((n) => /^chromium-\d+$/.test(n)).sort().reverse()) {
-      for (const sub of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = join(cache, d, sub);
-        if (existsSync(p)) return p;
-      }
-    }
-  }
-  return null;
-}
 
 // The in-page stub. Runs before any app code; plain JS, its own tiny
 // encoders (the layouts are gawk-server/wire/room.go and voice.go's).

@@ -43,13 +43,13 @@
 // given, in which case it logs SKIP and exits 0: the row needs a runner with
 // a container or VM address.
 
-import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { launcher, pollFor, systemChromePath, waitForHttp } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, process.env.GAWK_E2E_OUT_DIR ?? 'out-pop-pinned');
@@ -94,31 +94,7 @@ function lanAddress() {
   return null;
 }
 
-function chromePath() {
-  const candidates = process.env.GAWK_E2E_CHROME
-    ? [process.env.GAWK_E2E_CHROME]
-    : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
-  for (const c of candidates) if (existsSync(c)) return c;
-  fail(`no Chrome found (tried ${candidates.join(', ')}); set GAWK_E2E_CHROME`);
-}
-
-function launch(name, cmd, args, opts = {}) {
-  const logPath = join(OUT, `${name}.log`);
-  writeFileSync(logPath, `$ ${cmd} ${args.join(' ')}\n`);
-  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
-  const entry = { name, child, buf: '', exited: null };
-  const sink = (chunk) => {
-    entry.buf += chunk;
-    appendFileSync(logPath, chunk);
-  };
-  child.stdout.on('data', sink);
-  child.stderr.on('data', sink);
-  child.on('exit', (code, signal) => {
-    entry.exited = { code, signal };
-  });
-  children.push(entry);
-  return entry;
-}
+const launch = launcher(OUT, children);
 
 async function waitForLine(entry, regex, timeoutMs, what) {
   const deadline = Date.now() + timeoutMs;
@@ -129,28 +105,6 @@ async function waitForLine(entry, regex, timeoutMs, what) {
     await sleep(100);
   }
   fail(`timeout waiting for ${what} from ${entry.name}`);
-}
-
-async function waitForHttp(url, timeoutMs, what) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(url)).ok) return;
-    } catch {
-      // not up yet
-    }
-    await sleep(200);
-  }
-  fail(`timeout waiting for ${what} at ${url}`);
-}
-
-async function pollFor(fn, timeoutMs, intervalMs, what) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await fn()) return;
-    await sleep(intervalMs);
-  }
-  fail(`timeout waiting for ${what}`);
 }
 
 function cleanup() {
@@ -394,7 +348,7 @@ async function main() {
   await waitForHttp(APP_URL, 20_000, 'vite preview');
 
   const browser = await chromium.launch({
-    executablePath: chromePath(),
+    executablePath: systemChromePath(),
     headless: true,
     args: ['--no-sandbox', `--ip-address-space-overrides=127.0.0.1:${PREVIEW_PORT}=public`],
   });
