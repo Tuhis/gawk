@@ -32,6 +32,12 @@
 # slow build, not a failed one. That is the property that makes it safe to put
 # this in front of the release publish jobs too. If a build ever fails to
 # resolve a base image, this action is the first thing to revert.
+#
+# **A mirror is not trusted.** Any CI job can write to it, and the release jobs
+# read it too, so an image taken by tag is whatever the mirror says the tag is.
+# A digest is checked by the client. So every `FROM` of an image that is
+# released or tested here names a digest, and so does the builder below, which
+# dockerd pulls through the same mirror. Renovate moves them (renovate.json5).
 name: Set up Buildx
 description: buildx with host networking and the in-cluster pull-through registry cache.
 
@@ -40,7 +46,9 @@ runs:
   steps:
     - uses: docker/setup-buildx-action@v4
       with:
-        driver-opts: network=host
+        driver-opts: |
+          network=host
+          image=moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
         buildkitd-config-inline: |
           [worker.oci]
             networkMode = "host"

@@ -43,7 +43,7 @@
 FROM scratch AS ci-go
 FROM scratch AS ci-npm
 
-FROM node:26-alpine AS ui
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS ui
 WORKDIR /src/gawk-telemetry/ui
 COPY gawk-telemetry/ui/package.json gawk-telemetry/ui/package-lock.json ./
 COPY common-ts/oidc-session/package.json /src/common-ts/oidc-session/
@@ -54,7 +54,7 @@ COPY common-ts/oidc-session/ /src/common-ts/oidc-session/
 COPY gawk-telemetry/ui/ ./
 RUN npm run build
 
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 # Manifests before sources: the `go mod download` layer then depends on the
 # go.mod/go.sum files alone, and a persistent build cache (a developer's own
@@ -100,7 +100,7 @@ RUN CGO_ENABLED=1 go build -tags duckdb -trimpath -ldflags "-s -w -X main.versio
 # `cc`, not `static` and not `base`: this binary links glibc AND the C++
 # runtime DuckDB is written in. `debian13` to match the trixie builder above —
 # see the header. Still distroless, still nonroot, still no shell.
-FROM gcr.io/distroless/cc-debian13:nonroot
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /out/gawk-telemetry /gawk-telemetry
 # Attribution ships with the binary that links it: the Go/DuckDB notices for
 # the -tags duckdb build, the UI notices for the embedded dashboard bundle,

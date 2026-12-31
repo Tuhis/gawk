@@ -23,7 +23,7 @@
 # ci-downloads: gawk-mumble-bridge/go.sum
 FROM scratch AS ci-go
 
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 # Manifests first: the `go mod download` layer depends on them alone.
 COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
@@ -51,7 +51,7 @@ RUN CGO_ENABLED=1 go test -race -count=1 ./...
 
 # The e2e stand-in for a native Mumble user (docs/80 MV7), as its own small
 # image target: `--target mumblesim`.
-FROM gcr.io/distroless/static-debian13:nonroot AS mumblesim
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS mumblesim
 COPY --from=build /out/gawk-mumblesim /gawk-mumblesim
 COPY gawk-mumble-bridge/testdata/tone-440hz-10ms.opus /tone-440hz-10ms.opus
 ENTRYPOINT ["/gawk-mumblesim"]
@@ -59,7 +59,7 @@ ENTRYPOINT ["/gawk-mumblesim"]
 # ── runtime ───────────────────────────────────────────────────────────────
 # Last in the file, so a plain `docker build` (the release publish) builds
 # it. Distroless, nonroot (uid 65532), no shell.
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/gawk-mumble-bridge /gawk-mumble-bridge
 # Attribution ships with what it covers. THIRD-PARTY-NOTICES.md is generated
 # by tools/licenses/gen-notices.py and kept fresh by the licenses-fresh job.

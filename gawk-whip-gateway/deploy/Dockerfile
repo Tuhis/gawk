@@ -24,7 +24,7 @@
 # ci-downloads: gawk-whip-gateway/go.sum
 FROM scratch AS ci-go
 
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 # Manifests first: the `go mod download` layer depends on them alone.
 COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
@@ -57,7 +57,7 @@ RUN CGO_ENABLED=1 go test -race -count=1 ./...
 # test pattern. Alpine, because the sender needs a real H.264 encoder and a
 # WHIP client, and Alpine's ffmpeg package ships both. Test tooling only: it
 # never rides in the gateway image.
-FROM alpine:3.25 AS whipsim
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS whipsim
 # CI's cache of Alpine packages, tried before Alpine's CDN: a plain HTTP proxy,
 # so the repositories lose their https. apk checks signatures and hashes
 # either way. Empty everywhere else.
@@ -77,7 +77,7 @@ ENTRYPOINT ["/usr/local/bin/gawk-whipsim"]
 # ── runtime ───────────────────────────────────────────────────────────────
 # Last in the file, so a plain `docker build` (the release publish) builds
 # it. Distroless, nonroot (uid 65532), no shell.
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/gawk-whip-gateway /gawk-whip-gateway
 # Attribution ships with what it covers. THIRD-PARTY-NOTICES.md is generated
 # by tools/licenses/gen-notices.py and kept fresh by the licenses-fresh job.

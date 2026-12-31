@@ -26,7 +26,7 @@
 # ci-downloads: gawk-mmproxy/go.sum
 FROM scratch AS ci-go
 
-FROM golang:1.27-trixie AS build
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 # CI's cache of Debian packages, tried before the archive itself. apt checks
 # signatures and hashes either way. Empty everywhere else.
 ARG PACKAGE_PROXY=
@@ -62,7 +62,7 @@ RUN CGO_ENABLED=1 go test -race -count=1 ./...
 # Last in the file, so a plain `docker build` (the release publish) builds
 # it. Distroless, nonroot (uid 65532), no shell. COPY keeps the file
 # capability (BuildKit preserves security.capability).
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/gawk-mmproxy /gawk-mmproxy
 COPY LICENSE /LICENSE
 COPY gawk-mmproxy/THIRD-PARTY-NOTICES.md /THIRD-PARTY-NOTICES.md
