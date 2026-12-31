@@ -113,7 +113,14 @@ probe() { # label src [namespace] -> one word
   "${kp[@]}" delete pod "$name" --wait=false >/dev/null 2>&1 || true
 }
 
-murmur_log() { k logs deploy/murmur -c murmur 2>/dev/null; }
+murmur_saw() { # address: did murmur log a connection from it?
+  # Captured, not piped: under pipefail, `kubectl logs | grep -q` fails once
+  # grep exits at its match and kubectl's next write gets SIGPIPE. That failed
+  # check 1 with the address in the log, and could have passed 2 and 2b wrongly.
+  local log
+  log=$(k logs deploy/murmur -c murmur) || fail "reading murmur's log"
+  grep -qF "New connection: $1:" <<<"$log"
+}
 ready_pod() { k get pods -l app.kubernetes.io/name=murmur -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}'; }
 in_endpoints() { [[ -n "$(k get endpointslices -l kubernetes.io/service-name=murmur -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[*]}')" ]]; }
 
@@ -135,20 +142,20 @@ echo "1. the shipped files: a bridge-labelled probe reaches murmur with its head
 deploy
 got=$(probe gawk-mumble-bridge 203.0.113.7:40001)
 [[ "$got" == ok ]] || fail "bridge probe: $got (want ok)"
-murmur_log | grep -q "New connection: 203.0.113.7:" || fail "murmur never logged 203.0.113.7"
+murmur_saw 203.0.113.7 || fail "murmur never logged 203.0.113.7"
 echo "   ok"
 
 echo "2. a pod without the bridge's label can't reach the proxy (NetworkPolicy)"
 got=$(probe something-else 203.0.113.8:40001)
 [[ "$got" == timeout || "$got" == refused ]] || fail "unlabelled probe: $got (want timeout)"
-murmur_log | grep -q "New connection: 203.0.113.8:" && fail "murmur saw the unlabelled probe"
+murmur_saw 203.0.113.8 && fail "murmur saw the unlabelled probe"
 echo "   ok ($got)"
 
 echo "2b. a bridge-labelled pod in another namespace can't reach it either"
 kubectl --context "$ctx" create namespace "$ns-other" --dry-run=client -o yaml | kubectl --context "$ctx" apply -f - >/dev/null
 got=$(probe gawk-mumble-bridge 203.0.113.12:40001 "$ns-other")
 [[ "$got" == timeout || "$got" == refused ]] || fail "bridge-labelled probe from another namespace: $got (want timeout)"
-murmur_log | grep -q "New connection: 203.0.113.12:" && fail "murmur saw the other namespace's probe"
+murmur_saw 203.0.113.12 && fail "murmur saw the other namespace's probe"
 kubectl --context "$ctx" delete namespace "$ns-other" --wait=false >/dev/null
 echo "   ok ($got)"
 

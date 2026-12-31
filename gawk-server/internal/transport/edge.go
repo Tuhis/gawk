@@ -996,6 +996,7 @@ func newEdgeDialer(serverName, psk string, rootCAs *x509.CertPool, log *slog.Log
 		rsp, sess, err := d.Dial(ctx, target, http.Header{"Origin": []string{internalEdgeOrigin}})
 		if err != nil {
 			_ = d.Close()
+			err = withoutURL(err)
 			// Unlike a browser, Go can read the HTTP status: surface it (404
 			// not-origin / 409 stale generation / 401 bad PSK / 426 version skew).
 			if rsp != nil {

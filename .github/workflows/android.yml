@@ -52,9 +52,9 @@
 # image breaks, DELETE THE VARIABLE: the jobs go back to installing everything,
 # with no commit. Forks never have it set.
 #
-# Cargo's and Gradle's downloads are kept on the runners' CephFS volume, except
-# in `release` (its `container:` says why) and `rust` (its steps say why); the
-# same action has the how. These jobs have no actions/cache on purpose: a
+# Crates and Gradle's downloads are kept on the runners' CephFS volume, except
+# in `release` (its `container:` says why); `rust` takes only crates from it.
+# The same action has the how. These jobs have no actions/cache on purpose: a
 # restore is a download too, and the repository's cache is full.
 name: android
 
@@ -139,7 +139,7 @@ jobs:
       release_pr: ${{ steps.filter.outputs.release_pr }}
       apk_name: ${{ steps.apk.outputs.name }}
       apk_run: ${{ steps.apk.outputs.run }}
-      release_image: ${{ steps.pin.outputs.image }}
+      image: ${{ steps.pin.outputs.image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -209,9 +209,10 @@ jobs:
       # The registry cache takes anonymous writes from every runner pod, so a
       # tag there proves nothing. GHCR says which digest `latest` is, and
       # docker refuses any other content for it, wherever the bytes come from.
-      - name: Pin the release job's image
+      # Every container job here holds a secret, so all three use this.
+      - name: Pin the container jobs' image
         id: pin
-        if: github.event_name != 'pull_request' && vars.ANDROID_CI_IMAGE != ''
+        if: vars.ANDROID_CI_IMAGE != ''
         env:
           IMAGE: ${{ vars.ANDROID_CI_IMAGE }}
         # Named, for its pipefail: a script that fails must fail the step.
@@ -224,7 +225,7 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
       # Both are explained in the header.
-      image: ${{ vars.ANDROID_CI_IMAGE || 'ubuntu:26.04' }}
+      image: ${{ needs.changes.outputs.image || 'ubuntu:26.04' }}
       volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
     defaults:
       run:
@@ -303,7 +304,7 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
       # Both are explained in the header.
-      image: ${{ vars.ANDROID_CI_IMAGE || 'ubuntu:26.04' }}
+      image: ${{ needs.changes.outputs.image || 'ubuntu:26.04' }}
       volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
     defaults:
       run:
@@ -312,8 +313,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/android-container-setup
-      # No sccache here: Gradle and what it runs come from the shared volume,
-      # which a fork's job can write, so this job gets no password.
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-android/rust/Cargo.lock
+      # The Rust that Gradle is about to ask for, with the shared compile cache.
+      # Gradle runs the same two cargo commands (app/build.gradle.kts:
+      # CargoNdkTask, BindgenTask) and finds the crates built; if the commands
+      # drift apart, or this can't use the cache, Gradle builds what is missing.
+      #
+      # KEEP THIS STEP BEFORE THE FIRST `gradlew`. Gradle and its plugins come
+      # from the shared volume, which any pull request's job can write, and only
+      # this step has the password (rust-shared-cache's header has the how).
+      - name: The Rust core, before Gradle
+        uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+          run: |
+            cd gawk-android/rust
+            cargo ndk --platform 34 -o "$RUNNER_TEMP/core-libs" -t arm64-v8a -t x86_64 \
+              build --locked -p gawk-android-core --release
+            cargo build --locked -p uniffi-bindgen
 
       # docs/99 D19: Theme.kt copies gawk-app's and the desktop's tokens. The
       # second half proves the check can fail.
@@ -519,7 +538,7 @@ jobs:
       # This job holds the signing key, which can't be replaced, so it trusts
       # nothing a pull request's job can write: its image is pinned by digest
       # (`changes`), and it has no /mnt/ci-cache.
-      image: ${{ needs.changes.outputs.release_image || 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd' }}
+      image: ${{ needs.changes.outputs.image || 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd' }}
     permissions:
       contents: write
     defaults:

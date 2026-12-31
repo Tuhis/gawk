@@ -300,7 +300,7 @@ async function waitForLine(entry, regex, timeoutMs, what) {
   while (Date.now() < deadline) {
     const m = entry.buf.match(regex);
     if (m) return m[1];
-    if (entry.exited) fail(`${entry.name} exited before ${what} (see out/${entry.name}.log)`);
+    if (entry.exited) fail(`${entry.name} exited before ${what} (see ${OUT}/${entry.name}.log)`);
     await sleep(100);
   }
   fail(`timeout waiting for ${what} from ${entry.name}`);
@@ -1413,6 +1413,29 @@ async function startBrowserBroadcast({ relayUrl, certHash, attempt, delivery = n
   }
 }
 
+// Opens the broadcaster's stats. The live bars hide when the page is idle, and
+// a hidden bar lets clicks through to the preview, so a slow run can be too
+// late for a plain click: move the mouse, which shows the bars, and try again
+// until the panel is up.
+async function openBroadcasterStats(page) {
+  const overlay = page.locator('[role="dialog"][aria-label="Stream stats"]');
+  let x = 400;
+  await pollFor(
+    async () => {
+      if (await overlay.isVisible()) return true;
+      x = x === 400 ? 420 : 400;
+      await page.mouse.move(x, 300);
+      // The button reads "Hide stats" once the panel is open, so a retry
+      // can't close it again.
+      await page.getByRole('button', { name: 'Show stats' }).click({ timeout: 2000 }).catch(() => {});
+      return overlay.isVisible();
+    },
+    30_000,
+    200,
+    "the broadcaster's stats panel",
+  );
+}
+
 // R84 BR4 (docs/88 §8): the browser broadcaster's uplink loses whole bursts —
 // every packet for UPLINK_OUTAGE.forMs of each everyMs, a radio going away —
 // on a link between it and the relay, and a Smoother viewer (reliable
@@ -1449,7 +1472,7 @@ async function uplinkOutagePass({ certHash, opsUrl, delivery }) {
   });
   let viewerBrowser = null;
   try {
-    await pubPage.getByRole('button', { name: 'Show stats' }).click();
+    await openBroadcasterStats(pubPage);
     await pollFor(
       async () => {
         const v = (await rowValue(pubPage, 'Encoded'))?.trim();
@@ -1611,10 +1634,7 @@ async function desktopHandoffCheck({ relayUrl, certHash }) {
 async function broadcasterScenario({ relayUrl, certHash, attempt }) {
   const { browser, page, id } = await startBrowserBroadcast({ relayUrl, certHash, attempt });
   try {
-    await page.getByRole('button', { name: 'Show stats' }).click();
-    await page
-      .locator('[role="dialog"][aria-label="Stream stats"]')
-      .waitFor({ state: 'visible', timeout: 5000 });
+    await openBroadcasterStats(page);
 
     // Wait for the funnel to warm up, never a fixed guess at how long that
     // takes — and gate on *progress*, not on a rate, so the wait stays
@@ -1739,7 +1759,7 @@ async function muxerCheckScenario() {
     200,
     'the muxer-check bundle build',
   );
-  if (build.exited.code !== 0) fail('rolldown failed to bundle the muxer check (see out/rolldown.log)');
+  if (build.exited.code !== 0) fail(`rolldown failed to bundle the muxer check (see ${OUT}/rolldown.log)`);
 
   const browser = await launchBrowser();
   try {

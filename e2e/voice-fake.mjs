@@ -198,7 +198,10 @@ export async function waitForHttp(url, ms) {
 // the right edge. A fixed sleep after a resize is not enough: the animation
 // starts on the first frame rendered after React re-lays the room out, which
 // a loaded host delays past it (BUGS.md, 2026-11-06). Infinite animations
-// (spinners, the speaking pulse) never end and are not waited for.
+// (spinners, the speaking pulse) never end and are not waited for. Neither is
+// a level meter: it moves every 50 ms with a 50 ms transition for as long as
+// there is sound, so there may never be a moment without one running (CI run
+// 52886606705), and its fill cannot move the layout.
 export async function settled(page, ms = 5000) {
   const ok = await page.evaluate(async (ms) => {
     const frames = (n) => new Promise((r) => (n <= 0 ? r() : requestAnimationFrame(() => frames(n - 1).then(r))));
@@ -207,7 +210,8 @@ export async function settled(page, ms = 5000) {
       await frames(2);
       const live = document
         .getAnimations()
-        .filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity);
+        .filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity)
+        .filter((a) => !a.effect?.target?.closest('[role="meter"]'));
       if (live.length === 0) return true;
       if (performance.now() > deadline) return false;
       await Promise.race([Promise.all(live.map((a) => a.finished.catch(() => {}))), new Promise((r) => setTimeout(r, 250))]);

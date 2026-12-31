@@ -206,8 +206,9 @@ async function main() {
   });
   await new Promise((r) => page.listen(PAGE_PORT, '127.0.0.1', r));
 
-  const browser = await chromium.launch({ executablePath: systemChromePath(), headless: true, args: ['--no-sandbox'] });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: systemChromePath(), headless: true, args: ['--no-sandbox'] });
     log(`browser: ${browser.version()}`);
     const tab = await (await browser.newContext()).newPage();
     tab.on('console', (m) => appendFileSync(join(OUT, 'console.log'), `[${m.type()}] ${m.text()}\n`));
@@ -225,7 +226,8 @@ async function main() {
     if (r.noticed !== 4012) fail(`the fourth viewer read ${r.noticed} in-band, want 4012: ${JSON.stringify(r)}`);
     log(`fourth stream refused: Chrome read 4012 in-band (closed: ${JSON.stringify(r.closed)})`);
   } finally {
-    await browser.close();
+    await browser?.close();
+    // An open server keeps the process alive after a failure.
     page.close();
   }
 }

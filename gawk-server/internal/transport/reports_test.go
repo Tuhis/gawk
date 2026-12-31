@@ -120,6 +120,8 @@ func TestStandaloneReportIsAckedAndQueued(t *testing.T) {
 			t.Fatalf("report %d: %v", i, err)
 		}
 	}
+	// The ack goes out before the report is queued.
+	waitFor(t, 5*time.Second, func() bool { return q.Len() > 0 }, "the report to be queued")
 	recs, _ := q.After("", 0, 0)
 	// The second is the same target from the same session: acked, dropped.
 	if len(recs) != 1 {
@@ -144,6 +146,9 @@ func TestStandaloneReportIsAckedAndQueued(t *testing.T) {
 	}
 	if err := sendStandaloneReport(ctx, sub, wire.Report{Category: wire.ReportCategoryOther}); err != nil {
 		t.Fatalf("the session did not survive a malformed report: %v", err)
+	}
+	if n := q.Len(); n != 1 {
+		t.Fatalf("%d records queued after repeats and a malformed report, want 1", n)
 	}
 }
 
@@ -181,6 +186,8 @@ func TestRoomReportIsAckedAndQueuedWithTheReporter(t *testing.T) {
 	if e := viewer.nextEvent(t, wire.RoomEventReportAck); e.ReportID != 5 {
 		t.Fatalf("ack = %+v", e)
 	}
+	// The ack goes out before the report is queued.
+	waitFor(t, 5*time.Second, func() bool { return q.Len() > 0 }, "the report to be queued")
 	recs, _ := q.After("", 0, 0)
 	if len(recs) != 1 || recs[0].ReporterAddr != "127.0.0.1" || recs[0].ReporterNickname != "watcher" ||
 		recs[0].TargetNickname != "tuhis" || recs[0].RoomCode != strings.ToLower(st.Code) || recs[0].RoomEpoch == 0 {
@@ -215,6 +222,8 @@ func TestProxiedRoomReportLandsInTheHomeQueue(t *testing.T) {
 	if e := joiner.nextEvent(t, wire.RoomEventReportAck); e.ReportID != 9 {
 		t.Fatalf("ack = %+v", e)
 	}
+	// The ack goes out before the report is queued.
+	waitFor(t, 5*time.Second, func() bool { return a.reports.Len() > 0 }, "the report to be queued")
 	recs, _ := a.reports.After("", 0, 0)
 	if len(recs) != 1 || recs[0].ReporterAddr != "127.0.0.1" || recs[0].ReporterNickname != "viewer" {
 		t.Fatalf("home queue = %+v", recs)

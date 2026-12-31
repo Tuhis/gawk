@@ -349,6 +349,7 @@ func newVoiceObserverDialer(addr, serverName, psk string, roots *x509.CertPool) 
 		rsp, sess, err := d.Dial(ctx, target, http.Header{"Origin": []string{voice.LinkOrigin}})
 		if err != nil {
 			_ = d.Close()
+			err = withoutURL(err)
 			if rsp != nil {
 				return nil, fmt.Errorf("observer dial: status %d: %w", rsp.StatusCode, err)
 			}

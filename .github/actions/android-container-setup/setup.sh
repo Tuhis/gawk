@@ -31,25 +31,23 @@ mkdir -p "$gradle_home"
 {
   echo "RUSTUP_HOME=$RUSTUP_HOME"
   echo "GRADLE_USER_HOME=$gradle_home"
+  # In the container, where the toolchain already is: $HOME is the runner's
+  # small RAM-backed work volume.
+  echo "CARGO_HOME=/opt/cargo"
 } >> "$GITHUB_ENV"
 
 if [ "${SHARED_DOWNLOADS:-true}" != true ]; then
-  # In the container, where the toolchain already is: $HOME is the runner's
-  # small RAM-backed work volume.
-  echo "CARGO_HOME=/opt/cargo" >> "$GITHUB_ENV"
   echo "Shared downloads are off for this job."
   exit 0
 fi
 
 if [ "$(stat -f -c %T "$root" 2>/dev/null || true)" != ceph ]; then
-  echo "No shared cache at $root: Cargo and Gradle download into this container."
+  echo "No shared cache at $root: Gradle downloads into this container."
   exit 0
 fi
 
 shared=$root/android
-mkdir -p "$shared/cargo" "$shared/gradle"
-echo "CARGO_HOME=$shared/cargo" >> "$GITHUB_ENV"
-echo "Cargo downloads: $shared/cargo"
+mkdir -p "$shared/gradle"
 
 # The two files that name nearly every version. What another file adds
 # (rustls-platform-verifier's, from Cargo.lock) is simply downloaded when the
