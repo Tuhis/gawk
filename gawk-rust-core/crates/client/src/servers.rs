@@ -21,6 +21,25 @@ pub enum ServerProbe {
     Unreachable,
 }
 
+impl ServerProbe {
+    pub(crate) fn new(result: ProbeResult, terms_url: Option<String>) -> Self {
+        match result {
+            ProbeResult::Ok {
+                rtt_ms,
+                name,
+                screens,
+                ..
+            } => Self::Reachable {
+                rtt_ms,
+                name,
+                screens,
+                terms_url,
+            },
+            ProbeResult::Failed => Self::Unreachable,
+        }
+    }
+}
+
 /// Probes `relay_url` (blocking, a few seconds at most: call it off the
 /// main thread). `cert_hashes`: the server's pins (R74, docs/76 §6.1 item
 /// 5; lowercase hex), empty — the default — for the system store.
@@ -34,25 +53,10 @@ pub fn probe_server(relay_url: String, insecure: bool, cert_hashes: Vec<String>)
         return ServerProbe::Unreachable;
     };
     let origin = gawk_engine::defaults::origin().to_owned();
-    match rt.block_on(probe::probe_pinned_terms(
+    let (result, terms_url) = rt.block_on(probe::probe_pinned_terms(
         &relay_url, &origin, insecure, &pins,
-    )) {
-        (
-            ProbeResult::Ok {
-                rtt_ms,
-                name,
-                screens,
-                ..
-            },
-            terms_url,
-        ) => ServerProbe::Reachable {
-            rtt_ms,
-            name,
-            screens,
-            terms_url,
-        },
-        (ProbeResult::Failed, _) => ServerProbe::Unreachable,
-    }
+    ));
+    ServerProbe::new(result, terms_url)
 }
 
 /// Whether `url` is the compiled-in default fleet (the official deployment
