@@ -27,6 +27,10 @@ work=${2:-$(mktemp -d)}
 mkdir -p "$prefix" "$work"
 
 cd "$work"
+# CI's copy, in the image build (the Dockerfile's ci-files), checked below.
+if [ -f "/ci-files/${FFMPEG_SHA256}" ]; then
+	cp "/ci-files/${FFMPEG_SHA256}" "ffmpeg-${FFMPEG_VERSION}.tar.xz"
+fi
 if [ ! -f "ffmpeg-${FFMPEG_VERSION}.tar.xz" ]; then
 	# Retried: a reset from ffmpeg.org mid-download failed a dev-stack run.
 	curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "ffmpeg-${FFMPEG_VERSION}.tar.xz" "$FFMPEG_URL"

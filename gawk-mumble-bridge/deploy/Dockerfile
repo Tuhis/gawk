@@ -16,13 +16,22 @@
 # 512-deep datagram queue, GSO batching) are for the relay's video bursts.
 # Voice is one ~50-byte datagram per speaker per 10 ms.
 
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-mumble-bridge/go.sum
+FROM scratch AS ci-go
+
 FROM golang:1.27-trixie AS build
 WORKDIR /src
 # Manifests first: the `go mod download` layer depends on them alone.
 COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
 COPY gawk-mumble-bridge/go.mod gawk-mumble-bridge/go.sum ./gawk-mumble-bridge/
 WORKDIR /src/gawk-mumble-bridge
-RUN go mod download
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
 WORKDIR /src
 COPY gawk-server/ ./gawk-server/
 COPY gawk-mumble-bridge/ ./gawk-mumble-bridge/

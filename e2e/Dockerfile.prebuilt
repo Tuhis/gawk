@@ -61,7 +61,18 @@ ENTRYPOINT ["/gawk-whip-gateway"]
 # FFmpeg's WHIP muxer has no fast path: the package comes from Alpine as in
 # the real stage.
 FROM alpine:3.25 AS whipsim
-RUN apk add --no-cache ffmpeg
+# CI's cache of Alpine packages, tried before Alpine's CDN: a plain HTTP proxy,
+# so the repositories lose their https. apk checks signatures and hashes
+# either way. Empty everywhere else.
+ARG PACKAGE_PROXY=
+RUN if [ -n "$PACKAGE_PROXY" ]; then \
+      sed 's|^https:|http:|' /etc/apk/repositories > /tmp/repositories \
+      && http_proxy="$PACKAGE_PROXY" timeout 120 \
+         apk add --no-cache --repositories-file /tmp/repositories ffmpeg \
+      || echo "not through $PACKAGE_PROXY: going to the CDN"; \
+      rm -f /tmp/repositories; \
+    fi \
+ && apk add --no-cache ffmpeg
 COPY gawk-whipsim /usr/local/bin/gawk-whipsim
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/gawk-whipsim"]

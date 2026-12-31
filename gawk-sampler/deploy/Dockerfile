@@ -32,18 +32,27 @@
 # runs the built image (the `sampler` job), because building one is not
 # evidence that it starts.
 
-# ── ffmpeg ────────────────────────────────────────────────────────────────
-# Built from the pinned, SHA-checked release tarball by the module's own
-# script, which a developer also runs to get the ffmpeg the native tests use.
-# nasm buys the decoders their SIMD paths (the script builds without it, just
-# slower per sample). Only the script is copied first, so a Go-only change
-# reuses this layer — the slowest one in the build.
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-sampler/go.sum
+FROM scratch AS ci-go
+FROM scratch AS ci-files
+
 FROM golang:1.27-trixie AS ffmpeg
-RUN apt-get update \
- && apt-get install -y --no-install-recommends nasm xz-utils \
+# CI's cache of Debian packages, tried before the archive itself. apt checks
+# signatures and hashes either way. Empty everywhere else.
+ARG PACKAGE_PROXY=
+RUN for proxy in $PACKAGE_PROXY ""; do \
+      apt-get ${proxy:+-o Acquire::http::Proxy=$proxy -o APT::Update::Error-Mode=any} update \
+      && apt-get ${proxy:+-o Acquire::http::Proxy=$proxy} install -y --no-install-recommends nasm xz-utils \
+      && break; \
+    done \
  && rm -rf /var/lib/apt/lists/*
 COPY gawk-sampler/deploy/build-ffmpeg.sh /usr/local/bin/build-ffmpeg.sh
-RUN sh /usr/local/bin/build-ffmpeg.sh /opt/ffmpeg /tmp/ffmpeg-build \
+RUN --mount=type=bind,from=ci-files,target=/ci-files \
+    sh /usr/local/bin/build-ffmpeg.sh /opt/ffmpeg /tmp/ffmpeg-build \
  && rm -rf /tmp/ffmpeg-build
 
 # ── ONNX Runtime ──────────────────────────────────────────────────────────
@@ -65,15 +74,21 @@ RUN sh /usr/local/bin/build-ffmpeg.sh /opt/ffmpeg /tmp/ffmpeg-build \
 # and ORT_SHA256 to its digest — and needs a CUDA runtime base instead of
 # distroless, which is why it is not a variant today.
 FROM golang:1.27-trixie AS onnxruntime
-RUN apt-get update \
- && apt-get install -y --no-install-recommends unzip \
+ARG PACKAGE_PROXY=
+RUN for proxy in $PACKAGE_PROXY ""; do \
+      apt-get ${proxy:+-o Acquire::http::Proxy=$proxy -o APT::Update::Error-Mode=any} update \
+      && apt-get ${proxy:+-o Acquire::http::Proxy=$proxy} install -y --no-install-recommends unzip \
+      && break; \
+    done \
  && rm -rf /var/lib/apt/lists/*
 ARG ORT_VERSION=1.31.0
 ARG ORT_PACKAGE=microsoft.ml.onnxruntime
 ARG ORT_SHA256=7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b
 WORKDIR /tmp/ort
-RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o ort.nupkg \
-      "https://api.nuget.org/v3-flatcontainer/${ORT_PACKAGE}/${ORT_VERSION}/${ORT_PACKAGE}.${ORT_VERSION}.nupkg" \
+RUN --mount=type=bind,from=ci-files,target=/ci-files \
+    { cp "/ci-files/${ORT_SHA256}" ort.nupkg 2>/dev/null \
+      || curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o ort.nupkg \
+      "https://api.nuget.org/v3-flatcontainer/${ORT_PACKAGE}/${ORT_VERSION}/${ORT_PACKAGE}.${ORT_VERSION}.nupkg"; } \
  && echo "${ORT_SHA256}  ort.nupkg" | sha256sum -c - \
  && unzip -q ort.nupkg runtimes/linux-x64/native/libonnxruntime.so LICENSE ThirdPartyNotices.txt \
  && mkdir -p /out/lib /out/licenses \
@@ -93,7 +108,9 @@ WORKDIR /src
 COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
 COPY gawk-sampler/go.mod gawk-sampler/go.sum ./gawk-sampler/
 WORKDIR /src/gawk-sampler
-RUN go mod download
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
 WORKDIR /src
 COPY gawk-server/ ./gawk-server/
 COPY gawk-sampler/ ./gawk-sampler/
@@ -154,6 +171,12 @@ ENV GAWK_SAMPLER_FFMPEG=/usr/bin/ffmpeg \
 RUN ["/check/decode.test", "-test.v", "-test.skip", "^(TestDecodeKillsAHangingDecoder|TestDecodeReportsAFailingDecoder|TestDecodeGivesTheDecoderNoEnvironment)$"]
 RUN ["/check/detect.test", "-test.v"]
 
+# ── ffmpeg ────────────────────────────────────────────────────────────────
+# Built from the pinned, SHA-checked release tarball by the module's own
+# script, which a developer also runs to get the ffmpeg the native tests use.
+# nasm buys the decoders their SIMD paths (the script builds without it, just
+# slower per sample). Only the script is copied first, so a Go-only change
+# reuses this layer — the slowest one in the build.
 # ── runtime ───────────────────────────────────────────────────────────────
 # `cc`, not `static`: ONNX Runtime needs libstdc++ and libgcc_s, and the
 # binary and ffmpeg link glibc. `debian13` to match the trixie builders. Still

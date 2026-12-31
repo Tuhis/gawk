@@ -19,17 +19,20 @@
 # (127.0.0.1:4480 — never routed; a bridge network cannot reach it at all).
 # Pass -lan-address to name the address yourself when the detection is wrong.
 
-# Both build stages run on the BUILD platform and cross-compile: the app is
-# platform-independent bytes and the Go binary is cgo-free, so a multi-arch
-# build never emulates a compiler. Only the arm64 smoke run (ci.yml) uses
-# QEMU, and only to start the finished binary.
-#
-# The app stage is gawk-app's own Dockerfile's build, with a relative base
-# so the bundle works under /app/ (stage.sh explains).
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-server/go.sum gawk-app/package-lock.json
+FROM scratch AS ci-go
+FROM scratch AS ci-npm
+
 FROM --platform=$BUILDPLATFORM node:26-alpine AS app
 WORKDIR /src/gawk-app
 COPY gawk-app/package.json gawk-app/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# npm's own default.
+ARG NPM_CACHE=/root/.npm
+RUN --mount=type=bind,from=ci-npm,target=/ci-npm,rw npm ci --cache "$NPM_CACHE" --no-audit --no-fund
 COPY gawk-app/ ./
 RUN npx tsc -b && npx vite build --base=./ --outDir /out/app --emptyOutDir
 
@@ -41,7 +44,9 @@ COPY gawk-server/go.mod gawk-server/go.sum ./
 # relay needs its 512-deep datagram queue as much as gawk-server does, and
 # `go mod download` needs the copy's manifest to resolve the graph.
 COPY gawk-server/third_party/quic-go/go.mod gawk-server/third_party/quic-go/go.sum ./third_party/quic-go/
-RUN go mod download
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
 COPY gawk-server/ ./
 COPY --from=app /out/app /tmp/app
 RUN cmd/gawk-relay/webapp/stage.sh --from /tmp/app
@@ -57,6 +62,13 @@ RUN GAWK_RELAY_REQUIRE_APP=1 go test ./cmd/gawk-relay/webapp/ \
       -ldflags "-s -w" -o /out/gawk-echo ./cmd/gawk-echo \
  && mkdir -p /out/data
 
+# Both build stages run on the BUILD platform and cross-compile: the app is
+# platform-independent bytes and the Go binary is cgo-free, so a multi-arch
+# build never emulates a compiler. Only the arm64 smoke run (ci.yml) uses
+# QEMU, and only to start the finished binary.
+#
+# The app stage is gawk-app's own Dockerfile's build, with a relative base
+# so the bundle works under /app/ (stage.sh explains).
 # :nonroot is uid 65532 and the image has no shell, so the state directory is
 # created in the build stage and copied in already owned by that uid — a
 # fresh named volume takes its ownership from the image's directory.

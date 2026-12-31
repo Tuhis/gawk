@@ -131,6 +131,9 @@ jobs:
       # The filter below is only as right as the base it diffs against.
       - name: Test the diff base
         run: ./.github/scripts/diff-base_test.sh
+      # What the image builds may take from the runners' shared volume.
+      - name: Test what checks the image builds' downloads
+        run: python3 .github/actions/docker-downloads/collect_test.py
       # `srvdeps` below asks Go which gawk-server packages each downstream
       # module imports: the baked toolchain here, setup-go on a hosted runner.
       - uses: actions/setup-go@v7
@@ -1334,11 +1337,34 @@ jobs:
           working-directory: gawk-sampler
       # Host networking and the in-cluster registry mirror — see the action.
       - uses: ./.github/actions/setup-buildx
+      # All three builds below get the same contexts, or they would not share
+      # their stages. The pins are read from where the build reads them; one
+      # this can't read is downloaded in the build.
+      - name: the ffmpeg and ONNX Runtime pins
+        id: pins
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^\(ARG \)\{0,1\}$1=//p" "$2" | head -n1; }
+          f=gawk-sampler/deploy/build-ffmpeg.sh d=gawk-sampler/deploy/Dockerfile
+          ort=$(pin ORT_PACKAGE "$d") ver=$(pin ORT_VERSION "$d")
+          {
+            echo "files<<EOT"
+            echo "$(pin FFMPEG_SHA256 "$f") https://ffmpeg.org/releases/ffmpeg-$(pin FFMPEG_VERSION "$f").tar.xz"
+            echo "$(pin ORT_SHA256 "$d") https://api.nuget.org/v3-flatcontainer/$ort/$ver/$ort.$ver.nupkg"
+            echo "EOT"
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/docker-downloads
+        id: downloads
+        with:
+          dockerfiles: gawk-sampler/deploy/Dockerfile
+          files: ${{ steps.pins.outputs.files }}
       - name: the suite, against the real ffmpeg and ONNX Runtime
         uses: docker/build-push-action@v7
         with:
           context: .
           file: gawk-sampler/deploy/Dockerfile
+          build-contexts: ${{ steps.downloads.outputs.build-contexts }}
+          build-args: ${{ steps.downloads.outputs.build-args }}
           target: test
           push: false
       # The decode and inference tests again, on the runtime's distroless base
@@ -1353,6 +1379,8 @@ jobs:
         with:
           context: .
           file: gawk-sampler/deploy/Dockerfile
+          build-contexts: ${{ steps.downloads.outputs.build-contexts }}
+          build-args: ${{ steps.downloads.outputs.build-args }}
           target: runtime-check
           push: false
       - name: the runtime image
@@ -1360,6 +1388,8 @@ jobs:
         with:
           context: .
           file: gawk-sampler/deploy/Dockerfile
+          build-contexts: ${{ steps.downloads.outputs.build-contexts }}
+          build-args: ${{ steps.downloads.outputs.build-args }}
           push: false
           load: true
           tags: gawk-sampler:ci
@@ -1584,10 +1614,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-buildx
+      - uses: ./.github/actions/docker-downloads
+        id: downloads
+        with:
+          dockerfiles: gawk-mumble-bridge/deploy/Dockerfile
       - uses: docker/build-push-action@v7
         with:
           context: .
           file: gawk-mumble-bridge/deploy/Dockerfile
+          build-contexts: ${{ steps.downloads.outputs.build-contexts }}
+          build-args: ${{ steps.downloads.outputs.build-args }}
           push: false
           load: true
           tags: gawk-mumble-bridge:ci
@@ -1709,10 +1745,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-buildx
+      - uses: ./.github/actions/docker-downloads
+        id: downloads
+        with:
+          dockerfiles: gawk-whip-gateway/deploy/Dockerfile
       - uses: docker/build-push-action@v7
         with:
           context: .
           file: gawk-whip-gateway/deploy/Dockerfile
+          build-contexts: ${{ steps.downloads.outputs.build-contexts }}
+          build-args: ${{ steps.downloads.outputs.build-args }}
           push: false
           load: true
           tags: gawk-whip-gateway:ci
@@ -1867,10 +1909,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-buildx
+      - uses: ./.github/actions/docker-downloads
+        id: downloads
+        with:
+          dockerfiles: gawk-mmproxy/deploy/Dockerfile
       - uses: docker/build-push-action@v7
         with:
           context: .
           file: gawk-mmproxy/deploy/Dockerfile
+          build-contexts: ${{ steps.downloads.outputs.build-contexts }}
+          build-args: ${{ steps.downloads.outputs.build-args }}
           push: false
           load: true
           tags: gawk-mmproxy:ci
@@ -3526,11 +3574,16 @@ jobs:
       - uses: actions/checkout@v7
       # Host networking and the in-cluster registry mirror — see the action.
       - uses: ./.github/actions/setup-buildx
-      # The ARC runner image ships the docker CLI and buildx, but no compose
-      # plugin (actions/runner's images/Dockerfile installs the CLI and buildx
-      # from binaries and nothing else), so the stack's own command has to be
-      # installed before it can be run.
-      - uses: docker/setup-compose-action@v2
+      # The compose plugin, and what the stack downloads. On the fast path
+      # (below) only the frontend and the WHIP sender still download anything.
+      - uses: ./.github/actions/dev-stack-setup
+        id: setup
+        with:
+          dockerfiles: >-
+            gawk-app/deploy/Dockerfile
+            ${{ needs.changes.outputs.dev_stack_images == 'false' && 'e2e/Dockerfile.prebuilt' ||
+            'gawk-server/deploy/Dockerfile gawk-admin/deploy/Dockerfile dev/Dockerfile.fakeidp gawk-whip-gateway/deploy/Dockerfile' }}
+          services: app relay admin admin-migrate fakeidp whip-gateway whipsim
       - uses: actions/setup-go@v7
         if: ${{ !vars.RUNNER_LABEL }}
         with:
@@ -3581,11 +3634,17 @@ jobs:
       # and the tear-down included, so no step can quietly rebuild a service
       # from the real Dockerfile halfway through the job.
       - name: Build the relay, gawk-admin and fake-IdP binaries (fast path)
+        id: prebuilt
         if: needs.changes.outputs.dev_stack_images == 'false'
         run: |
           set -euo pipefail
           override=$(.github/scripts/dev-stack-prebuilt.sh "$RUNNER_TEMP/prebuilt" --whip)
-          echo "COMPOSE_FILE=docker-compose.yml:$override" >> "$GITHUB_ENV"
+          echo "override=$override" >> "$GITHUB_OUTPUT"
+      - name: Compose files
+        env:
+          DOWNLOADS: ${{ steps.setup.outputs.compose-file }}
+          PREBUILT: ${{ steps.prebuilt.outputs.override }}
+        run: echo "COMPOSE_FILE=docker-compose.yml${DOWNLOADS:+:$DOWNLOADS}${PREBUILT:+:$PREBUILT}" | tee -a "$GITHUB_ENV"
 
       # HOST_UID/HOST_GID decide who owns the pair the relay generates into
       # ./certs; without them it writes as root, which is exactly the case the
@@ -3597,7 +3656,7 @@ jobs:
             echo "HOST_UID=$(id -u)"
             echo "HOST_GID=$(id -g)"
           } >> .env
-          echo "compose files: ${COMPOSE_FILE:-docker-compose.yml (the real Dockerfiles)}"
+          echo "compose files: $COMPOSE_FILE"
           docker compose up -d --build --wait
 
       - name: The certificate wizard's failure register still fires
@@ -3913,8 +3972,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-buildx
-      # See `dev-stack`: the runner image has no compose plugin.
-      - uses: docker/setup-compose-action@v2
+      # See `dev-stack`. Not the samplers: they come from the layer cache
+      # below, which a build context that varies would miss.
+      - uses: ./.github/actions/dev-stack-setup
+        id: setup
+        with:
+          dockerfiles: gawk-app/deploy/Dockerfile ${{ needs.changes.outputs.dev_stack_images != 'false' && 'dev/Dockerfile.pubsim' || '' }}
+          services: app pubsim-magenta
       - uses: actions/setup-go@v7
         if: ${{ !vars.RUNNER_LABEL }}
         with:
@@ -3971,9 +4035,10 @@ jobs:
         env:
           EXPORT: ${{ github.event_name != 'pull_request' }}
           SELF_HOSTED: ${{ vars.RUNNER_LABEL != '' }}
+          DOWNLOADS: ${{ steps.setup.outputs.compose-file }}
         run: |
           set -euo pipefail
-          files="docker-compose.yml:dev/compose.screening.yml"
+          files="docker-compose.yml:dev/compose.screening.yml${DOWNLOADS:+:$DOWNLOADS}"
           if [ -n "${PREBUILT_OVERRIDE:-}" ]; then files="$files:$PREBUILT_OVERRIDE"; fi
           if [ "$SELF_HOSTED" = true ]; then
             ref=registry-cache.actions-runners.svc.cluster.local:5000/gawk-buildcache/gawk-sampler:dev-stack
@@ -4031,8 +4096,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-buildx
-      # See `dev-stack`: the runner image has no compose plugin.
-      - uses: docker/setup-compose-action@v2
+      # See `dev-stack`.
+      - uses: ./.github/actions/dev-stack-setup
+        id: setup
+        with:
+          dockerfiles: gawk-app/deploy/Dockerfile ${{ needs.changes.outputs.dev_stack_images != 'false' && 'dev/Dockerfile.pubsim dev/Dockerfile.roomsim' || '' }}
+          services: app pubsim-reported mallory reporter
       - uses: actions/setup-go@v7
         if: ${{ !vars.RUNNER_LABEL }}
         with:
@@ -4056,11 +4125,12 @@ jobs:
       - name: Prebuild the relay, gawk-admin and fake-IdP (and the sims, on the fast path)
         env:
           SIMS: ${{ needs.changes.outputs.dev_stack_images == 'false' && '--reports' || '' }}
+          DOWNLOADS: ${{ steps.setup.outputs.compose-file }}
         run: |
           set -euo pipefail
           # shellcheck disable=SC2086 # empty or one flag, on purpose
           override=$(.github/scripts/dev-stack-prebuilt.sh "$RUNNER_TEMP/prebuilt" $SIMS)
-          echo "COMPOSE_FILE=docker-compose.yml:dev/compose.reports.yml:$override" | tee -a "$GITHUB_ENV"
+          echo "COMPOSE_FILE=docker-compose.yml:dev/compose.reports.yml${DOWNLOADS:+:$DOWNLOADS}:$override" | tee -a "$GITHUB_ENV"
       # HOST_UID/HOST_GID: see `dev-stack`.
       - name: Bring the stack up with the reports lane
         run: |
@@ -4879,10 +4949,17 @@ jobs:
             --install "${{ matrix.platform }}"
       # Host networking and the in-cluster registry mirror — see the action.
       - uses: ./.github/actions/setup-buildx
+      # The Go modules and npm packages the runners already have.
+      - uses: ./.github/actions/docker-downloads
+        id: downloads
+        with:
+          dockerfiles: ${{ matrix.dockerfile }}
       - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
+          build-contexts: ${{ steps.downloads.outputs.build-contexts }}
+          build-args: ${{ steps.downloads.outputs.build-args }}
           # Empty for every image but gawk-relay's two entries, which is the
           # builder's own platform — what this job always built.
           platforms: ${{ matrix.platform }}

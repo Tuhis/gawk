@@ -19,26 +19,21 @@
 # are embedded and the subcommand is not a second artifact: the schema a
 # release needs travels inside that release.
 
-# The portal is a React SPA (ui/) whose build output is embedded into the Go
-# binary. It is built FIRST and in its own stage so the Go build never depends
-# on npm being present — the same split that keeps `go build ./...` working on
-# a fresh clone, where the binary serves a "UI not built" page instead.
-#
-# Only the manifests are copied before `npm ci`, so a source-only change reuses
-# the dependency layer.
-#
-# The stage mirrors the repository layout under /src (docs/55 D3): the UI
-# depends on the shared session package as `file:../../common-ts/oidc-session`,
-# and `npm ci` links that path, so it has to resolve here exactly as it does
-# in a checkout. The package's own package.json is one of the manifests — it is
-# what `npm ci` reads — and its source follows with the UI's. The same layout
-# also puts vite.config.ts's `../internal/portal/dist` where the Go stage
-# collects it, with no path rewriting.
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-admin/go.sum gawk-admin/ui/package-lock.json
+FROM scratch AS ci-go
+FROM scratch AS ci-npm
+
 FROM node:26-alpine AS ui
 WORKDIR /src/gawk-admin/ui
 COPY gawk-admin/ui/package.json gawk-admin/ui/package-lock.json ./
 COPY common-ts/oidc-session/package.json /src/common-ts/oidc-session/
-RUN npm ci
+# npm's own default.
+ARG NPM_CACHE=/root/.npm
+RUN --mount=type=bind,from=ci-npm,target=/ci-npm,rw npm ci --cache "$NPM_CACHE"
 COPY common-ts/oidc-session/ /src/common-ts/oidc-session/
 COPY gawk-admin/ui/ ./
 RUN npm run build
@@ -54,7 +49,9 @@ WORKDIR /src
 COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
 COPY gawk-admin/go.mod gawk-admin/go.sum ./gawk-admin/
 WORKDIR /src/gawk-admin
-RUN go mod download
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
 WORKDIR /src
 COPY gawk-server/ ./gawk-server/
 COPY gawk-admin/ ./gawk-admin/
@@ -66,6 +63,21 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/gawk-admin ./cmd/gawk-admin
 
+# The portal is a React SPA (ui/) whose build output is embedded into the Go
+# binary. It is built FIRST and in its own stage so the Go build never depends
+# on npm being present — the same split that keeps `go build ./...` working on
+# a fresh clone, where the binary serves a "UI not built" page instead.
+#
+# Only the manifests are copied before `npm ci`, so a source-only change reuses
+# the dependency layer.
+#
+# The stage mirrors the repository layout under /src (docs/55 D3): the UI
+# depends on the shared session package as `file:../../common-ts/oidc-session`,
+# and `npm ci` links that path, so it has to resolve here exactly as it does
+# in a checkout. The package's own package.json is one of the manifests — it is
+# what `npm ci` reads — and its source follows with the UI's. The same layout
+# also puts vite.config.ts's `../internal/portal/dist` where the Go stage
+# collects it, with no path rewriting.
 # static, not cc: no cgo, no C++ runtime, nothing dynamically linked. Still
 # distroless, still nonroot (uid 65532), still no shell — ENTRYPOINT stays
 # exec-form and the migrate Job overrides `args`, never `command` with a shell.
