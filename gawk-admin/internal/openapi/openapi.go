@@ -14,8 +14,6 @@
 package openapi
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -104,16 +102,11 @@ func New(opts Options) (*Document, error) {
 	}
 	substituteRoles(doc, opts.Roles)
 
-	out, err := json.Marshal(doc)
+	out, err := finish(doc, version)
 	if err != nil {
-		return nil, fmt.Errorf("openapi: re-encoding the document: %w", err)
+		return nil, fmt.Errorf("openapi: %w", err)
 	}
-	sum := sha256.Sum256(out)
-	return &Document{
-		json:    out,
-		etag:    `"` + hex.EncodeToString(sum[:]) + `"`,
-		version: version,
-	}, nil
+	return out, nil
 }
 
 // substituteRoles rewrites every operation's `x-gawk-roles` from the symbolic
