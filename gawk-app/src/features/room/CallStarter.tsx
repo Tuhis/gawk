@@ -26,13 +26,12 @@ import { saveNickname } from './roomPrefs';
 import { useRoomStartHold } from './useRoomStartHold';
 import { stashGrant } from './grantHandoff';
 import { CALL_SECRET_NOTE, START_CALL_LABEL } from './roomCopy';
-import { needsSecret } from './screen/useRoomScreenShare';
 import { PublishSecretModal } from '../broadcaster/PublishPrompts';
 import { relayQuerySuffix } from '../../lib/shareLink';
 import { HOME, replaceHash } from '../../routing';
 import { clearLobbyIntent } from './lobby/lobbyIntent';
 import { useRoomStore } from '../../state/roomStore';
-import { useTransportStore } from '../../state/transportStore';
+import { needsPublishSecret, useTransportStore } from '../../state/transportStore';
 import { bytesToHex } from '../../transport/connection';
 import type { RoomTarget } from '../../transport/room-session';
 
@@ -93,7 +92,7 @@ export function CallStarter() {
         onStart={(nickname, ask) => {
           if (nickname !== null) saveNickname(nickname);
           setStarted({ nickname, ask });
-          if (!needsSecret()) setTarget(callTarget(ask));
+          if (!needsPublishSecret()) setTarget(callTarget(ask));
         }}
       />
     );

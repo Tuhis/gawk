@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BroadcastStartError, type BroadcastSessionLike, type BroadcastStats } from '../../transport/broadcaster';
 import { readVisibility } from '../../lib/visibility';
 import { createBroadcastSession } from './workerBroadcastSession';
-import { acquireDisplayStream, type DisplayStreamGrant } from '../../media/capture';
+import { acquireDisplayStream, releaseGrant, type DisplayStreamGrant } from '../../media/capture';
 import type { EncoderConfigured } from '../../media/encoder';
 import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../media/types';
 import {
@@ -49,19 +49,6 @@ async function startFailureText(e: unknown, grant: Promise<DisplayStreamGrant>, 
     return secretSent ? `${START_CONNECT_ERROR} ${START_SECRET_HINT}` : START_CONNECT_ERROR;
   }
   return e instanceof Error ? e.message : String(e);
-}
-
-// Stops a display grant after a failed start. A start that fails before the
-// session consumed the grant (a connect failure) would otherwise leave the
-// capture indicator on for a stream nobody owns; stopping tracks the session
-// already stopped is a no-op.
-function releaseGrant(grant: Promise<DisplayStreamGrant>): void {
-  void grant.then(
-    ({ stream }) => {
-      for (const t of stream.getTracks()) t.stop();
-    },
-    () => {},
-  );
 }
 
 // The broadcast itself: the publish session, what it reports (status,

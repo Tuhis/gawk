@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { getDevCertHashHex, getRelayCertHashes, getRelayUrl } from '../config';
+import { getDevCertHashHex, getRelayCertHashes, getRelayUrl, requiresPublishSecret } from '../config';
 import { normalizeRelayOrigin } from '../lib/relayUrl';
 import { readStored, writeStored } from '../lib/storage';
 
@@ -500,6 +500,19 @@ export function homeServerUrl(s: ResolutionInputs): string {
 export function resolvedUrlIsDefault(): boolean {
   const { serverUrl } = useTransportStore.getState();
   return normalizeRelayOrigin(serverUrl) === normalizeRelayOrigin(defaultServerUrl());
+}
+
+// Whether to ask for a publish secret before a publish, a room's screen
+// share or a call (docs/95 D3 b). The decision is per resolved server, not
+// per deployment: config.requirePublishSecret governs only the pinned
+// default; any other server asks exactly when its entry holds no secret.
+export function needsPublishSecret(): boolean {
+  const { publishSecret, resolvedSource } = useTransportStore.getState();
+  // A PoP a followed offer switched to (R74) runs gawk-relay's profile,
+  // which has no publish secret.
+  if (resolvedSource === 'pop') return false;
+  if (resolvedSource === 'default') return requiresPublishSecret();
+  return publishSecret === '';
 }
 
 export const useTransportStore = create<TransportSettingsState>((set, get) => {

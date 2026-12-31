@@ -19,15 +19,14 @@
 
 import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { log } from '../../../lib/logger';
-import { acquireDisplayStream, type DisplayStreamGrant } from '../../../media/capture';
+import { acquireDisplayStream, releaseGrant, type DisplayStreamGrant } from '../../../media/capture';
 import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../../media/types';
-import { requiresPublishSecret } from '../../../config';
 import {
   deliveryFromStore,
   encoderSettingsFromStore,
   useBroadcastSettingsStore,
 } from '../../../state/broadcastSettingsStore';
-import { selectCertHashList, useTransportStore } from '../../../state/transportStore';
+import { needsPublishSecret, selectCertHashList, useTransportStore } from '../../../state/transportStore';
 import { roomHasCameras, useRoomStore } from '../../../state/roomStore';
 import { BroadcastStartError, type BroadcastSessionLike, type BroadcastStats } from '../../../transport/broadcaster';
 import type { EncoderConfigured } from '../../../media/encoder';
@@ -116,23 +115,6 @@ function whenVisible(fn: () => void): void {
     fn();
   };
   document.addEventListener('visibilitychange', onChange);
-}
-
-// Whether the resolved server wants a publish secret before a publish: the
-// broadcaster page's rule (BroadcasterScreen proceedStart). Starting a call
-// asks the same question (CallStarter, docs/95 D3 b).
-export function needsSecret(): boolean {
-  const { publishSecret, resolvedSource } = useTransportStore.getState();
-  if (resolvedSource === 'pop') return false;
-  if (resolvedSource === 'default') return requiresPublishSecret();
-  return publishSecret === '';
-}
-
-function releaseGrant(grant: Promise<DisplayStreamGrant>): void {
-  void grant.then(
-    (g) => g.stream.getTracks().forEach((t) => t.stop()),
-    () => {},
-  );
 }
 
 export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScreenShare {
@@ -324,7 +306,7 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
 
   // Past the terms: the secret where one is called for, else the picker.
   const afterTerms = useCallback(() => {
-    if (needsSecret() || (secretDoubtedRef.current && useTransportStore.getState().resolvedSource !== 'pop')) {
+    if (needsPublishSecret() || (secretDoubtedRef.current && useTransportStore.getState().resolvedSource !== 'pop')) {
       setSecretDraft(useTransportStore.getState().publishSecret);
       setSecretNote(null);
       setGate('secret');

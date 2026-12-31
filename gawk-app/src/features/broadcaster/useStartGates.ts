@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useTransportStore } from '../../state/transportStore';
-import { requiresPublishSecret } from '../../config';
+import { needsPublishSecret, useTransportStore } from '../../state/transportStore';
 import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../terms/acceptance';
 
 // The two prompts a start may pass through: the one-time terms
@@ -41,23 +40,11 @@ export function useStartFlow({ handleStart, prompts }: { handleStart: () => Prom
   const { secretDraft, setSecretPrompt, setSecretPromptNote, setTermsPrompt, askForSecret } = prompts;
 
   // Past the terms gate: ask for a publish secret first when one is called
-  // for. The decision is per resolved server, not per deployment —
-  // config.requirePublishSecret governs only the pinned default
-  // (pre-filled with any stored value so returning broadcasters just
-  // confirm); any other resolved server prompts exactly when its entry holds
-  // no secret. Otherwise start straight away.
+  // for, pre-filled with any stored value so returning broadcasters just
+  // confirm. Otherwise start straight away.
   const proceedStart = useCallback(() => {
-    const { publishSecret, resolvedSource } = useTransportStore.getState();
-    // A PoP a followed offer switched to (R74) runs gawk-relay's profile,
-    // which has no publish secret.
-    const needsPrompt =
-      resolvedSource === 'pop'
-        ? false
-        : resolvedSource === 'default'
-          ? requiresPublishSecret()
-          : publishSecret === '';
-    if (needsPrompt) {
-      askForSecret(publishSecret, null);
+    if (needsPublishSecret()) {
+      askForSecret(useTransportStore.getState().publishSecret, null);
       return;
     }
     void handleStart();
