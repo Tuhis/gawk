@@ -23,6 +23,7 @@
 // caller, never into a log.
 
 import { log } from '../lib/logger';
+import { closeQuietly } from './close';
 import { dialWebTransport, webTransportInit } from './connection';
 import {
   ROOM_KNOCK_WAITING,
@@ -92,12 +93,7 @@ export class RoomKnockSession {
   private closeWt(): void {
     const wt = this.wt;
     this.wt = null;
-    if (wt === null) return;
-    try {
-      wt.close();
-    } catch {
-      // already closed
-    }
+    closeQuietly(wt);
   }
 
   private finish(fn: () => void): void {
@@ -127,11 +123,7 @@ export class RoomKnockSession {
       if (this.dialAbort === dialAbort) this.dialAbort = null;
     }
     if (this.stopped) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       return;
     }
     this.wt = wt;

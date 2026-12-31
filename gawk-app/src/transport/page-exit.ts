@@ -12,6 +12,8 @@
 //
 // Window only: a worker has no pagehide; its sessions end with the worker.
 
+import { closeQuietly } from './close';
+
 export const pageExitHooks = { reload: (): void => window.location.reload() };
 
 const open = new Set<WebTransport>();
@@ -23,11 +25,7 @@ function onPageHide(e: PageTransitionEvent): void {
   closedForCache = e.persisted;
   for (const wt of [...open]) {
     open.delete(wt);
-    try {
-      wt.close();
-    } catch {
-      // already closing
-    }
+    closeQuietly(wt);
   }
 }
 

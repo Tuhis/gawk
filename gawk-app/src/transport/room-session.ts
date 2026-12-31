@@ -29,6 +29,7 @@
 
 import { log } from '../lib/logger';
 import { DialTimeoutError, bytesToHex, dialWebTransport, hexToBytes, webTransportInit } from './connection';
+import { closeQuietly } from './close';
 import { readLocalRelayStreams, type LocalRelayEvent } from './local-relay';
 import {
   RECONNECT_MAX_ATTEMPTS,
@@ -629,30 +630,18 @@ export class RoomSession {
       },
     );
     if (this.stopped) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       return;
     }
     let stream: WebTransportBidirectionalStream;
     try {
       stream = await wt.createBidirectionalStream();
     } catch (e) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       throw new RoomConnectError('refused', e instanceof Error ? e.message : String(e));
     }
     if (this.stopped) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       return;
     }
     const sentCamera =
@@ -950,11 +939,7 @@ export class RoomSession {
     }
     // The read loop can end with the session still open (a framing error),
     // and a reconnect must not leave it behind as a second participant.
-    try {
-      attempt.wt.close();
-    } catch {
-      // already closed
-    }
+    closeQuietly(attempt.wt);
     if (this.stopped) return;
     this.lastReason = reason;
 
@@ -1097,11 +1082,7 @@ export class RoomSession {
     } catch {
       // the stream is gone
     }
-    try {
-      a.wt.close();
-    } catch {
-      // already closed
-    }
+    closeQuietly(a.wt);
   }
 
   // ---- Writing -------------------------------------------------------------

@@ -20,6 +20,7 @@ import {
   readDatagrams,
   readServerStreams,
 } from '../../../transport/connection';
+import { closeQuietly, silenceClosed } from '../../../transport/close';
 import {
   RoomRecordReader,
   TYPE_VOICE_FRAME,
@@ -279,12 +280,8 @@ export class VoiceSession implements VoiceSessionLike {
     const wt = this.wt;
     this.wt = null;
     if (wt) {
-      void (wt.closed as Promise<unknown> | undefined)?.catch(() => {});
-      try {
-        wt.close();
-      } catch {
-        // already closed
-      }
+      silenceClosed(wt);
+      closeQuietly(wt);
     }
   }
 }

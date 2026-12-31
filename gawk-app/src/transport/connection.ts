@@ -31,6 +31,7 @@ import {
   type DecoderConfigMessage,
   type TelemetryHelloMessage,
 } from './wire';
+import { closeQuietly, silenceClosed } from './close';
 import { closeOnPageExit } from './page-exit';
 import {
   LOCAL_RELAY_STREAM_MAX_BYTES,
@@ -146,22 +147,6 @@ function abortError(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new DOMException('dial aborted', 'AbortError');
 }
 
-// For a session the dial never hands back (abandoned or refused): nobody else
-// holds it, so nobody else would observe its `closed` rejecting, and a refused
-// handshake rejects `closed` along with `ready`.
-function silenceClosed(wt: WebTransport): void {
-  void (wt.closed as Promise<unknown> | undefined)?.catch(() => {});
-}
-
-function abandon(wt: WebTransport): void {
-  silenceClosed(wt);
-  try {
-    wt.close();
-  } catch {
-    // a session that never opened may refuse close(); there is nothing to free
-  }
-}
-
 // Opens a WebTransport session, retrying unanswered handshakes on a fresh
 // session (see DIAL_ATTEMPT_TIMEOUT_MS). Resolves with the first session
 // whose `ready` resolves; rejects with the error of a `ready` that rejects,
@@ -204,6 +189,8 @@ export async function dialWebTransport(
       wt.ready.then(
         () => finish(() => resolve('ready')),
         (e: unknown) => {
+          // The dial never hands this session back, so nobody else would
+          // observe its `closed`, which rejects along with `ready`.
           silenceClosed(wt);
           finish(() => reject(e instanceof Error ? e : new Error(String(e))));
         },
@@ -213,7 +200,8 @@ export async function dialWebTransport(
       closeOnPageExit(wt);
       return wt;
     }
-    abandon(wt);
+    silenceClosed(wt);
+    closeQuietly(wt);
     if (outcome === 'aborted') throw abortError(signal!);
     left -= slice;
     if (left <= 0) throw new DialTimeoutError(url, budget);

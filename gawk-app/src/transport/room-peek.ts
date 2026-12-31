@@ -20,6 +20,7 @@
 
 import { log } from '../lib/logger';
 import { pageHidden } from '../lib/visibility';
+import { closeQuietly } from './close';
 import { dialWebTransport, webTransportInit } from './connection';
 import { RoomRecordReader, TYPE_ROOM_PEEK, parseRoomPeek, type RoomPeek } from './wire';
 
@@ -104,12 +105,7 @@ export class RoomPeekSession {
   private closeWt(): void {
     const wt = this.wt;
     this.wt = null;
-    if (wt === null) return;
-    try {
-      wt.close();
-    } catch {
-      // already closed
-    }
+    closeQuietly(wt);
   }
 
   private finish(outcome: 'ended' | 'unavailable'): void {
@@ -141,11 +137,7 @@ export class RoomPeekSession {
       if (this.dialAbort === dialAbort) this.dialAbort = null;
     }
     if (this.stopped) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       return;
     }
     this.wt = wt;
