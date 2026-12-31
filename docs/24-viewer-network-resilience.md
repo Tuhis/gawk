@@ -911,7 +911,7 @@ build). Notes and deviations:
       (`AudioSidebandQueueDepth` 64 ≈ 1.3 s — deliberately not `QueueDepth`,
       which is sized for video chunks and would let audio queue 20 s deep) and
       a second drain goroutine, `drainAudioSideband`, ending in the same
-      `sendSidebandDatagram`. `drainReliable` keeps its audio branch as
+      `sendDatagram`. `drainReliable` keeps its audio branch as
       belt-and-braces: routing audio onto a carrier is exactly the bug finding
       5 fixed, and one `PeekType` per record is cheap insurance against a
       future path that bypasses the split. Both drains must finish before

@@ -346,5 +346,5 @@ func (s *Subscriber) noteKeyframeOutcome(handedAt time.Time, moved bool) {
 	s.undeliverableNotices.Add(1)
 	// A datagram, always — the one path a stream-path wedge leaves open. Never
 	// the queue: a reliable subscriber's drain would put it on a carrier.
-	s.sendSidebandDatagram(msg)
+	s.sendDatagram(msg)
 }

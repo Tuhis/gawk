@@ -512,7 +512,7 @@ func (s *Subscriber) drainDVR() {
 // session is alive, and a DVR cursor is *designed* to sit seconds behind.
 func (s *Subscriber) drainControlSideband() {
 	for dgram := range s.queue {
-		s.sendSidebandDatagram(dgram)
+		s.sendDatagram(dgram)
 	}
 }
 

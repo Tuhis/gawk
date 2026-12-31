@@ -810,7 +810,7 @@ on hardware.
 **Fix (relay-only, test-first):** the audio lane never touches the carrier.
 `drainReliable` now peeks each dequeued datagram's wire type and routes
 `TypeAudioFrame`/`TypeAudioConfig` to the unreliable datagram path
-(`sendSidebandDatagram`, byte-for-byte the normal drain's bandwidth-charge +
+(`sendDatagram`, byte-for-byte the normal drain's bandwidth-charge +
 `SendDatagram` + egress/error accounting), while video deltas ride the carrier
 exactly as before. Zero wire changes, zero broadcaster/viewer changes (carrier
 records still feed the viewer's datagram path; audio just arrives as datagrams,
