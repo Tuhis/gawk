@@ -16,7 +16,7 @@
 //! yields.
 
 use crate::peek::PeekConn;
-use crate::relay::{BoxFuture, SessionClose, StartError};
+use crate::relay::{BoxFuture, SessionClose, StartError, parse_https};
 use gawk_wire as wire;
 use tokio::sync::mpsc;
 
@@ -106,10 +106,7 @@ pub fn room_knock_url(relay_url: &str, code: &str, name: &str) -> Result<String,
     if name.is_empty() {
         return Err("a name is needed to ask to join".into());
     }
-    let mut url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!("relay URL must be https, got {}", url.scheme()));
-    }
+    let mut url = parse_https(relay_url)?;
     url.set_path(&format!("/room/{code}/knock"));
     url.set_query(None);
     url.query_pairs_mut().append_pair("name", &name);

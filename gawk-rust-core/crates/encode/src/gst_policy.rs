@@ -244,9 +244,7 @@ fn va_cpb_kbit(target_kbps: u32, cpb_ms: u32) -> Option<u32> {
 }
 
 /// Frames per 500 ms GOP (docs/58 D5: `fps/2`, never 0).
-pub fn gop_frames(fps: u32) -> u32 {
-    (fps / 2).max(1)
-}
+pub use crate::vt_policy::gop_frames;
 
 /// The cascade order for a start: the pin alone when one is set (the user
 /// asked; running a different encoder than the one named would be worse

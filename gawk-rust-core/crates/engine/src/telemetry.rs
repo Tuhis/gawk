@@ -24,6 +24,7 @@
 
 use crate::clock::Clock;
 use crate::memory;
+use crate::room::{hex_encode, truncate_utf8};
 use crate::stats::Stats;
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -207,7 +208,7 @@ impl Reporter {
         }
         let now_us = self.clock.now_us();
         inner.session = Some(SessionState {
-            token_hex: hex(&hello.token),
+            token_hex: hex_encode(&hello.token),
             broadcast_key_hex: hello.broadcast_key_hex.clone(),
             started_at_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -277,8 +278,8 @@ impl Reporter {
         let t_ms = (now_us.saturating_sub(s.started_at_us) / 1000) as i64;
         s.events.push(Event {
             t_ms,
-            kind: truncate_str(kind, KIND_MAX),
-            detail: truncate_str(detail, DETAIL_MAX),
+            kind: truncate_utf8(kind, KIND_MAX).to_owned(),
+            detail: truncate_utf8(detail, DETAIL_MAX).to_owned(),
         });
         while s.events.len() > MAX_PENDING_EVENTS {
             s.events.remove(0);
@@ -453,23 +454,6 @@ fn post(url: &str, body: &[u8]) -> Result<u16, String> {
         Ok(resp) => Ok(resp.status().as_u16()),
         Err(e) => Err(e.to_string()),
     }
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-/// Clips to `max` BYTES on a char boundary (the Go reporter clips on rune
-/// boundaries; same result for the same input).
-fn truncate_str(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        return s.to_string();
-    }
-    let mut end = max;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s[..end].to_string()
 }
 
 #[cfg(test)]
@@ -761,13 +745,5 @@ mod tests {
             start.elapsed() < Duration::from_secs(1),
             "400 must not retry"
         );
-    }
-
-    #[test]
-    fn truncate_respects_char_boundaries() {
-        assert_eq!(truncate_str("abc", 2), "ab");
-        // '€' is 3 bytes; clipping at 4 must not split it.
-        assert_eq!(truncate_str("a€€", 4), "a€");
-        assert_eq!(truncate_str("short", 64), "short");
     }
 }

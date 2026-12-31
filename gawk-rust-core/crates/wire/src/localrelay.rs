@@ -11,6 +11,7 @@
 //! these and never send them; the encoders are mirrored by rule.
 
 use crate::error::WireError;
+use crate::room::{Reader, check_prefix};
 use crate::{
     MAX_RELAY_IDENTITY_NAME_LEN, MAX_ROOM_CODE_LEN, TYPE_LOCAL_RELAY_INFO, TYPE_LOCAL_RELAY_OFFER,
     VERSION,
@@ -34,61 +35,6 @@ pub const MAX_LOCAL_RELAY_CANDIDATES: usize = 4;
 pub const MAX_LOCAL_RELAY_HASHES: usize = 2;
 
 const LOCAL_RELAY_OFFER_MIN_SIZE: usize = 3 + 1 + 1 + 1 + 4 + 1;
-
-/// A bounds-checked cursor; every overrun is the message's own error.
-struct Cursor<'a> {
-    buf: &'a [u8],
-    off: usize,
-    err: WireError,
-}
-
-impl<'a> Cursor<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], WireError> {
-        if self.off + n > self.buf.len() {
-            return Err(self.err.clone());
-        }
-        let v = &self.buf[self.off..self.off + n];
-        self.off += n;
-        Ok(v)
-    }
-
-    fn u8(&mut self) -> Result<u8, WireError> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> Result<u16, WireError> {
-        Ok(u16::from_be_bytes(self.take(2)?.try_into().unwrap()))
-    }
-
-    fn u32(&mut self) -> Result<u32, WireError> {
-        Ok(u32::from_be_bytes(self.take(4)?.try_into().unwrap()))
-    }
-
-    /// A uint8-length-prefixed UTF-8 string bounded by max.
-    fn str8(&mut self, max: usize) -> Result<&'a str, WireError> {
-        let n = usize::from(self.u8()?);
-        if n > max {
-            return Err(self.err.clone());
-        }
-        std::str::from_utf8(self.take(n)?).map_err(|_| self.err.clone())
-    }
-}
-
-fn check_prefix(msg: &[u8], want: u8, min: usize) -> Result<(), WireError> {
-    if msg.len() < min {
-        return Err(WireError::ShortDatagram {
-            len: msg.len(),
-            need: min,
-        });
-    }
-    if msg[0] != VERSION {
-        return Err(WireError::BadVersion(msg[0]));
-    }
-    if msg[1] != want {
-        return Err(WireError::BadType { got: msg[1], want });
-    }
-    Ok(())
-}
 
 fn url_bytes_ok(s: &str) -> bool {
     s.bytes().all(|b| (0x21..=0x7e).contains(&b))
@@ -240,11 +186,7 @@ pub fn append_local_relay_info(dst: &mut Vec<u8>, m: &LocalRelayInfo<'_>) -> Res
 /// are ignored; the flags byte is strict.
 pub fn parse_local_relay_info(msg: &[u8]) -> Result<LocalRelayInfo<'_>, WireError> {
     check_prefix(msg, TYPE_LOCAL_RELAY_INFO, LOCAL_RELAY_INFO_MIN_SIZE)?;
-    let mut r = Cursor {
-        buf: msg,
-        off: 2,
-        err: WireError::BadLocalRelayInfo,
-    };
+    let mut r = Reader::new(msg, WireError::BadLocalRelayInfo);
     if r.u8()? != 0 {
         return Err(WireError::BadLocalRelayInfo);
     }
@@ -340,11 +282,7 @@ pub fn append_local_relay_offer(
 pub fn parse_local_relay_offer(msg: &[u8]) -> Result<LocalRelayOffer<'_>, WireError> {
     check_prefix(msg, TYPE_LOCAL_RELAY_OFFER, LOCAL_RELAY_OFFER_MIN_SIZE)?;
     let bad = WireError::BadLocalRelayOffer;
-    let mut r = Cursor {
-        buf: msg,
-        off: 2,
-        err: bad.clone(),
-    };
+    let mut r = Reader::new(msg, bad.clone());
     if r.u8()? != 0 {
         return Err(bad);
     }

@@ -21,7 +21,7 @@
 //! without a relay; the integration suite runs the same code against the
 //! real one.
 
-use crate::relay::{BoxFuture, ServerStream, SessionClose, StartError};
+use crate::relay::{BoxFuture, ServerStream, SessionClose, StartError, parse_https};
 use crate::resume::{RESUME_WINDOW, ResumeBackoff};
 use crate::session::EngineEvent;
 use gawk_wire as wire;
@@ -929,14 +929,6 @@ pub fn call_dial_message(e: &StartError) -> String {
     }
 }
 
-fn parse_https(relay_url: &str) -> Result<url::Url, String> {
-    let url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!("relay URL must be https, got {}", url.scheme()));
-    }
-    Ok(url)
-}
-
 /// The user-facing sentence for a refused room dial. The statuses are the
 /// relay's (gawk-server/internal/transport/room.go); keep in step.
 pub fn room_dial_message(e: &StartError) -> String {
@@ -1402,16 +1394,8 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
                         let ours = ctx.identity.borrow().clone();
                         match ours {
                             Some(id) if local.ours_listed => {
-                                let rec = command_record(&wire::RoomCommand {
-                                    kind: wire::ROOM_COMMAND_DETACH,
-                                    broadcast_id: id.broadcast_id,
-                                    ..wire::RoomCommand::default()
-                                });
-                                let written = match rec {
-                                    Ok(rec) => conn.write(&rec).await.is_ok(),
-                                    Err(_) => false,
-                                };
-                                if !written {
+                                let detach = RoomRequest::Remove(id.broadcast_id);
+                                if write_request(conn.as_ref(), detach).await.is_err() {
                                     break Serve::Lost;
                                 }
                                 // Wait (bounded) for the relay's
@@ -1435,35 +1419,8 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
                             break Serve::Lost;
                         }
                     }
-                    Some(RoomRequest::Remove(broadcast_id)) => {
-                        let rec = command_record(&wire::RoomCommand {
-                            kind: wire::ROOM_COMMAND_DETACH,
-                            broadcast_id,
-                            ..wire::RoomCommand::default()
-                        });
-                        let written = match rec {
-                            Ok(rec) => conn.write(&rec).await.is_ok(),
-                            Err(_) => false,
-                        };
-                        if !written {
-                            break Serve::Lost;
-                        }
-                    }
-                    Some(RoomRequest::EndRoom) => {
-                        let rec = command_record(&wire::RoomCommand {
-                            kind: wire::ROOM_COMMAND_END_ROOM,
-                            ..wire::RoomCommand::default()
-                        });
-                        let written = match rec {
-                            Ok(rec) => conn.write(&rec).await.is_ok(),
-                            Err(_) => false,
-                        };
-                        if !written {
-                            break Serve::Lost;
-                        }
-                    }
-                    Some(call) => {
-                        if write_call_request(conn.as_ref(), call).await.is_err() {
+                    Some(req) => {
+                        if write_request(conn.as_ref(), req).await.is_err() {
                             break Serve::Lost;
                         }
                     }
@@ -1553,10 +1510,20 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
     }
 }
 
-/// Writes one of the call requests (R94, docs/98 D9). `Err` = the write
-/// failed (the connection is gone). The relay answers each on the stream.
-async fn write_call_request(conn: &dyn RoomConn, req: RoomRequest) -> Result<(), ()> {
+/// Writes a request that is one command: Remove, EndRoom and the call
+/// requests (R94, docs/98 D9). `Err` = the write failed (the connection is
+/// gone). The relay answers each on the stream.
+async fn write_request(conn: &dyn RoomConn, req: RoomRequest) -> Result<(), ()> {
     let rec = match &req {
+        RoomRequest::Remove(broadcast_id) => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_DETACH,
+            broadcast_id: broadcast_id.clone(),
+            ..wire::RoomCommand::default()
+        }),
+        RoomRequest::EndRoom => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_END_ROOM,
+            ..wire::RoomCommand::default()
+        }),
         RoomRequest::VoiceJoin => command_record(&wire::RoomCommand {
             kind: wire::ROOM_COMMAND_VOICE_JOIN,
             ..wire::RoomCommand::default()
@@ -2172,6 +2139,7 @@ mod tests {
         // 'ä' is two bytes: a cut inside it steps back.
         assert_eq!(truncate_utf8("aääa", 2), "a");
         assert_eq!(truncate_utf8("aääa", 3), "aä");
+        assert_eq!(truncate_utf8("a€€", 4), "a€");
         assert_eq!(
             truncate_utf8(&"x".repeat(40), wire::MAX_ROOM_NICKNAME_LEN).len(),
             32

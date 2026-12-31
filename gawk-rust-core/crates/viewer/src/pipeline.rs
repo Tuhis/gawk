@@ -698,7 +698,7 @@ impl Pipeline {
             offset_ms: self.offset_ms(),
             grace_ms: self.grace.offset_ms(),
             jitter_ms: self.jitter.jitter_ms(now_ms),
-            time_sync_rtt_ms: self.time_sync.best().map(|s| s.rtt_us as f64 / 1000.0),
+            time_sync_rtt_ms: self.time_sync.best().map(|s| s.rtt_ms),
             viewer_count: self.viewer_count,
             drops_to_live: self.drops_to_live,
             restarts: self.restarts,

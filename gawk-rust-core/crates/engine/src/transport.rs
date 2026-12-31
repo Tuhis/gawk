@@ -415,10 +415,22 @@ pub async fn dial_room_pinned(
     pins: &[CertHash],
 ) -> Result<WtRoomConn, StartError> {
     let trust = Trust::new(insecure, pins);
-    let (endpoint, conn) = connect(url, origin, trust, "room", Congestion::Cubic).await?;
+    dial_records(url, origin, trust, "room", "room control").await
+}
+
+/// Dials `url` and opens the one bidirectional stream its records ride:
+/// `what` names the route and `stream` the stream in error messages.
+async fn dial_records(
+    url: &str,
+    origin: &str,
+    trust: Trust<'_>,
+    what: &str,
+    stream: &str,
+) -> Result<WtRoomConn, StartError> {
+    let (endpoint, conn) = connect(url, origin, trust, what, Congestion::Cubic).await?;
     let stream_err = |e: String| StartError {
         status: 0,
-        message: format!("could not open the room control stream: {e}"),
+        message: format!("could not open the {stream} stream: {e}"),
     };
     let (send, recv) = conn
         .open_bi()
@@ -491,25 +503,8 @@ pub async fn dial_voice_pinned(
     pins: &[CertHash],
 ) -> Result<WtVoiceConn, StartError> {
     let trust = Trust::new(insecure, pins);
-    let (endpoint, conn) = connect(url, origin, trust, "voice", Congestion::Cubic).await?;
-    let stream_err = |e: String| StartError {
-        status: 0,
-        message: format!("could not open the voice stream: {e}"),
-    };
-    let (send, recv) = conn
-        .open_bi()
-        .await
-        .map_err(|e| stream_err(e.to_string()))?
-        .await
-        .map_err(|e| stream_err(e.to_string()))?;
-    Ok(WtVoiceConn {
-        room: WtRoomConn {
-            _endpoint: endpoint,
-            conn,
-            send: tokio::sync::Mutex::new(send),
-            recv: tokio::sync::Mutex::new(recv),
-        },
-    })
+    let room = dial_records(url, origin, trust, "voice", "voice").await?;
+    Ok(WtVoiceConn { room })
 }
 
 impl WtVoiceConn {

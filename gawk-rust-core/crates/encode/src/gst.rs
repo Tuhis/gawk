@@ -605,12 +605,9 @@ impl Live {
 
     /// Stops synchronously: NULL before returning, so no capture outlives
     /// the call (the `finish()` incident class, docs/19).
-    pub fn stop(mut self) {
-        self.stop.store(true, Ordering::Release);
-        let _ = self.pipeline.set_state(gst::State::Null);
-        if let Some(t) = self.bus_thread.take() {
-            let _ = t.join();
-        }
+    /// The drop does the work, thread join included.
+    pub fn stop(self) {
+        drop(self);
     }
 }
 

@@ -7,7 +7,7 @@
 //! The reading is behind [`PeekConn`] so tests script the records; the
 //! transport side is [`crate::transport::dial_peek_pinned`].
 
-use crate::relay::{BoxFuture, SessionClose};
+use crate::relay::{BoxFuture, SessionClose, parse_https};
 use gawk_wire as wire;
 use tokio::sync::mpsc;
 
@@ -64,10 +64,7 @@ pub fn room_peek_url_with(relay_url: &str, code: &str, ask: bool) -> Result<Stri
     if code.is_empty() {
         return Err("room code is empty".into());
     }
-    let mut url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!("relay URL must be https, got {}", url.scheme()));
-    }
+    let mut url = parse_https(relay_url)?;
     url.set_path(&format!("/room/{code}/peek"));
     url.set_query(ask.then_some("ask=1"));
     Ok(url.into())
