@@ -209,8 +209,21 @@ export function hashWithPathKeepingQuery(hash: string, path: string): string {
   return qIndex === -1 ? `#${path}` : `#${path}${hash.slice(qIndex)}`;
 }
 
-export function hashWithoutGrant(hash: string): string {
-  return hashWithoutParam(hash, 'rt');
+// Puts `hash` in the address bar without a hashchange, so nothing re-renders.
+// A history API that refuses (a sandboxed frame) leaves the URL as it was.
+export function replaceHash(hash: string): void {
+  try {
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`);
+  } catch {
+    // The callers all work with the old URL.
+  }
+}
+
+// Takes a one-shot parameter out of the address bar.
+export function stripHashParam(name: string): void {
+  if (typeof window === 'undefined') return;
+  const cleaned = hashWithoutParam(window.location.hash, name);
+  if (cleaned !== window.location.hash) replaceHash(cleaned);
 }
 
 export function parseRoute(hash: string): Route {

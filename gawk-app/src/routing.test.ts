@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hashWithPathKeepingQuery, hashWithoutGrant, hashWithoutParam, parseRoute } from './routing';
+import { hashWithPathKeepingQuery, hashWithoutParam, parseRoute } from './routing';
 
 const noQuery = { relay: null, certHashes: [], droppedParams: [] };
 
@@ -361,16 +361,16 @@ describe('parseRoute rooms (R42)', () => {
   });
 });
 
-describe('hashWithoutGrant', () => {
+describe('hashWithoutParam with a grant', () => {
   it('strips only rt, keeping the path and every other parameter', () => {
-    expect(hashWithoutGrant('#/room/AB2CD3?rt=abc')).toBe('#/room/AB2CD3');
-    expect(hashWithoutGrant('#/room/AB2CD3?rt=abc&relay=https%3A%2F%2Fx.example')).toBe(
+    expect(hashWithoutParam('#/room/AB2CD3?rt=abc', 'rt')).toBe('#/room/AB2CD3');
+    expect(hashWithoutParam('#/room/AB2CD3?rt=abc&relay=https%3A%2F%2Fx.example', 'rt')).toBe(
       '#/room/AB2CD3?relay=https%3A%2F%2Fx.example',
     );
-    expect(hashWithoutGrant('#/room/AB2CD3?relay=https%3A%2F%2Fx.example')).toBe(
+    expect(hashWithoutParam('#/room/AB2CD3?relay=https%3A%2F%2Fx.example', 'rt')).toBe(
       '#/room/AB2CD3?relay=https%3A%2F%2Fx.example',
     );
-    expect(hashWithoutGrant('#/room/AB2CD3')).toBe('#/room/AB2CD3');
+    expect(hashWithoutParam('#/room/AB2CD3', 'rt')).toBe('#/room/AB2CD3');
   });
 });
 
