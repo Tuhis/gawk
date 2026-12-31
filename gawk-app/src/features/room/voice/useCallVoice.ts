@@ -23,7 +23,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { roomHasCameras, roomHasVoice, useRoomStore } from '../../../state/roomStore';
 import type { VoiceActions } from './useRoomVoice';
-import { voiceCaptureSupported } from './voiceCapture';
+import { queryMicPermission, voiceCaptureSupported } from './voiceCapture';
 import { VOICE_NOTICE } from './voiceCopy';
 import { loadCallMic, loadCallUnmutedOnce, saveCallMic, saveCallUnmutedOnce, saveTalkModeChosen } from './voicePrefs';
 import { inVoice, useVoiceStore } from './voiceStore';
@@ -32,21 +32,6 @@ import { takeLobbyMic } from '../lobby/lobbyIntent';
 // How long after Mumble has this session the relay's word on the channel
 // (the VoicePrivacy event) is waited for before saying it is shared.
 export const PRIVACY_SETTLE_MS = 2000;
-
-// Whether the browser already allows the microphone, so opening it cannot
-// prompt. False for `prompt` and `denied`, and wherever the question cannot
-// be asked: no Permissions API, or one that does not know the name (Firefox
-// rejects 'microphone').
-export async function microphoneGranted(): Promise<boolean> {
-  try {
-    const permissions = typeof navigator === 'undefined' ? undefined : navigator.permissions;
-    if (!permissions || typeof permissions.query !== 'function') return false;
-    const status = await permissions.query({ name: 'microphone' as PermissionName });
-    return status.state === 'granted';
-  } catch {
-    return false;
-  }
-}
 
 function inCall(): boolean {
   return roomHasCameras(useRoomStore.getState().snapshot);
@@ -157,7 +142,7 @@ export function useCallVoice({
         actionsRef.current.join(true);
         return;
       }
-      void microphoneGranted().then((granted) => {
+      void queryMicPermission().then((granted) => {
         if (!alive || useVoiceStore.getState().phase !== 'idle') return;
         if (!granted) {
           actionsRef.current.join(true);

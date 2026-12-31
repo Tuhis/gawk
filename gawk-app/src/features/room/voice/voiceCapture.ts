@@ -218,8 +218,10 @@ export function voiceCaptureSupported(): boolean {
   );
 }
 
-// docs/81 D11: the same reading as features/pop/permission.ts — anything but
-// 'granted', a throw included, is not granted.
+// Whether the browser already allows the microphone, so opening it cannot
+// prompt. docs/81 D11: the same reading as features/pop/permission.ts —
+// anything but 'granted', a throw included (Firefox rejects 'microphone'), is
+// not granted.
 export async function queryMicPermission(
   permissions: { query(d: { name: string }): Promise<{ state?: string }> } | undefined = typeof navigator !==
   'undefined'

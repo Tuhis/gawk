@@ -163,7 +163,8 @@ import { RoomScreen } from './RoomScreen';
 import { useRoomStore } from '../../state/roomStore';
 import { useCameraStore } from './camera/cameraStore';
 import { useVoiceStore } from './voice/voiceStore';
-import { PRIVACY_SETTLE_MS, microphoneGranted } from './voice/useCallVoice';
+import { PRIVACY_SETTLE_MS } from './voice/useCallVoice';
+import { queryMicPermission } from './voice/voiceCapture';
 import { LISTENING_LINE, VOICE_NOTICE, VOICE_PRIVATE_NOTICE } from './voice/voiceCopy';
 import {
   ROOM_CAP_CAMERA,
@@ -622,12 +623,12 @@ describe('the remembered state (gawk:call-mic)', () => {
     expect(screen.getByTestId('mic-note').textContent).toContain('No microphone was found.');
   });
 
-  it('microphoneGranted is true only for a granted answer', async () => {
+  it('queryMicPermission is true only for a granted answer', async () => {
     stubMicrophonePermission('granted');
-    expect(await microphoneGranted()).toBe(true);
+    expect(await queryMicPermission()).toBe(true);
     for (const answer of ['prompt', 'denied', 'throws', 'missing'] as const) {
       stubMicrophonePermission(answer);
-      expect(await microphoneGranted()).toBe(false);
+      expect(await queryMicPermission()).toBe(false);
     }
   });
 });
