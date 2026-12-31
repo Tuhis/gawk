@@ -19,11 +19,28 @@
 # 2026-11-26): the `routes` init container adds NET_RAW beside NET_ADMIN and
 # runs as uid 0.
 
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-mmproxy/go.sum
+FROM scratch AS ci-go
+
 FROM golang:1.27-trixie AS build
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libcap2-bin >/dev/null && rm -rf /var/lib/apt/lists/*
+# CI's cache of Debian packages, tried before the archive itself. apt checks
+# signatures and hashes either way. Empty everywhere else.
+ARG PACKAGE_PROXY=
+RUN for proxy in $PACKAGE_PROXY ""; do \
+      apt-get -qq ${proxy:+-o Acquire::http::Proxy=$proxy -o APT::Update::Error-Mode=any} update \
+      && apt-get -qq ${proxy:+-o Acquire::http::Proxy=$proxy} install -y --no-install-recommends libcap2-bin >/dev/null \
+      && break; \
+    done \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/gawk-mmproxy
 COPY gawk-mmproxy/go.mod gawk-mmproxy/go.sum ./
-RUN go mod download
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
 COPY gawk-mmproxy/ ./
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \

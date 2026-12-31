@@ -8,6 +8,14 @@
 # consumes gawk-server through a local `replace`.
 #
 #   docker build -f dev/Dockerfile.fakeidp -t gawk-fakeidp:e2e .
+
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-admin/go.sum
+FROM scratch AS ci-go
+
 FROM golang:1.27-trixie AS build
 WORKDIR /src
 # Manifests before sources: the `go mod download` layer then depends on the
@@ -19,7 +27,9 @@ WORKDIR /src
 COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
 COPY gawk-admin/go.mod gawk-admin/go.sum ./gawk-admin/
 WORKDIR /src/gawk-admin
-RUN go mod download
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
 WORKDIR /src
 COPY gawk-server/ ./gawk-server/
 COPY gawk-admin/ ./gawk-admin/

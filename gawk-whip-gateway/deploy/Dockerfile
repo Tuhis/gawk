@@ -17,13 +17,22 @@
 # applies only in the main module, and the copy's patches are for the relay's
 # fan-out. The gateway is one publisher per OBS session.
 
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-whip-gateway/go.sum
+FROM scratch AS ci-go
+
 FROM golang:1.27-trixie AS build
 WORKDIR /src
 # Manifests first: the `go mod download` layer depends on them alone.
 COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
 COPY gawk-whip-gateway/go.mod gawk-whip-gateway/go.sum ./gawk-whip-gateway/
 WORKDIR /src/gawk-whip-gateway
-RUN go mod download
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
 WORKDIR /src
 COPY gawk-server/ ./gawk-server/
 COPY gawk-whip-gateway/ ./gawk-whip-gateway/
@@ -49,7 +58,18 @@ RUN CGO_ENABLED=1 go test -race -count=1 ./...
 # WHIP client, and Alpine's ffmpeg package ships both. Test tooling only: it
 # never rides in the gateway image.
 FROM alpine:3.25 AS whipsim
-RUN apk add --no-cache ffmpeg
+# CI's cache of Alpine packages, tried before Alpine's CDN: a plain HTTP proxy,
+# so the repositories lose their https. apk checks signatures and hashes
+# either way. Empty everywhere else.
+ARG PACKAGE_PROXY=
+RUN if [ -n "$PACKAGE_PROXY" ]; then \
+      sed 's|^https:|http:|' /etc/apk/repositories > /tmp/repositories \
+      && http_proxy="$PACKAGE_PROXY" timeout 120 \
+         apk add --no-cache --repositories-file /tmp/repositories ffmpeg \
+      || echo "not through $PACKAGE_PROXY: going to the CDN"; \
+      rm -f /tmp/repositories; \
+    fi \
+ && apk add --no-cache ffmpeg
 COPY --from=build /out/gawk-whipsim /usr/local/bin/gawk-whipsim
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/gawk-whipsim"]

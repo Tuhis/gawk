@@ -1,0 +1,74 @@
+# What the three `dev-stack` jobs need before `docker compose up`: the compose
+# plugin, and what the stack would otherwise download from the internet on
+# every run (121 to 181 MB each, 2026-12-30).
+#
+#   * The compose plugin. The runner image has the docker CLI and buildx, but
+#     no compose. From the shared volume, by its pinned hash, or as before
+#     from docker/setup-compose-action.
+#   * The image builds' npm packages and Go modules: docker-downloads.
+#   * registry.k8s.io's kube-apiserver, 32 MB. dockerd's mirror covers Docker
+#     Hub only, so this one is pulled from the cluster's registry cache by name
+#     (ioio actions-runners/registry-cache.yaml) and tagged as the one the
+#     stack runs. Any runner can push to that cache, so its digest must be the
+#     one registry.k8s.io names. If anything fails, compose pulls it itself.
+#
+# On GitHub-hosted runners only setup-compose-action does anything.
+name: Dev stack setup
+description: Install docker compose, and take what the dev stack downloads from the runners' caches where there are any.
+
+inputs:
+  dockerfiles:
+    description: The Dockerfiles the stack builds, as for docker-downloads.
+    required: true
+  services:
+    description: The compose services built from them.
+    required: true
+
+outputs:
+  compose-file:
+    description: >-
+      A compose override that hands the services their downloads. Empty without
+      the volume. Put it before an override that replaces a service's build.
+    value: ${{ steps.downloads.outputs.compose-file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/docker-downloads
+      id: downloads
+      with:
+        dockerfiles: ${{ inputs.dockerfiles }}
+        compose-services: ${{ inputs.services }}
+        # Renovate moves the hash and the version together (renovate.json5).
+        files: |
+          cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64
+    - id: plugin
+      shell: bash
+      env:
+        FILES: ${{ runner.temp }}/docker-downloads/ci-files
+      run: |
+        for f in "$FILES"/*; do
+          if [ -f "$f" ]; then
+            install -D -m 755 "$f" "$HOME/.docker/cli-plugins/docker-compose"
+            docker compose version && echo "installed=true" >> "$GITHUB_OUTPUT"
+          fi
+        done
+        exit 0
+    - uses: docker/setup-compose-action@v2
+      if: steps.plugin.outputs.installed != 'true'
+    - name: Take kube-apiserver from the cluster's registry cache
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        CACHE: registry-cache.actions-runners.svc.cluster.local:5000
+      run: |
+        image=$(sed -n 's|^ *image: \(registry\.k8s\.io/kube-apiserver:.*\)$|\1|p' docker-compose.yml)
+        cached=$CACHE/${image#registry.k8s.io/}
+        digest=$(timeout 30 docker buildx imagetools inspect --format '{{json .Manifest}}' "$image" | jq -r .digest) || true
+        if [ -n "$digest" ] && timeout 120 docker pull -q "$cached" &&
+          docker image inspect --format '{{join .RepoDigests "\n"}}' "$cached" | grep -qxF "${cached%:*}@$digest"; then
+          docker tag "$cached" "$image"
+          echo "$image comes from the cluster's cache."
+        else
+          echo "::warning::kube-apiserver not taken from the cluster's cache: compose pulls it from registry.k8s.io"
+        fi

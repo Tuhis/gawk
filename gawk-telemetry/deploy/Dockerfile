@@ -35,6 +35,52 @@
 # deployment has no engine rather than rendering a broken editor. So the cost is
 # paid once, here, by the thing that is actually deployed.
 
+# What CI's runners already have of this build's downloads, from
+# .github/actions/docker-downloads, which replaces the stages with contexts of the
+# same name. Everywhere else, releases included, the stages are empty and the
+# build downloads. Nothing in them is trusted: the build checks every file.
+# ci-downloads: gawk-telemetry/go.sum gawk-telemetry/ui/package-lock.json
+FROM scratch AS ci-go
+FROM scratch AS ci-npm
+
+FROM node:26-alpine AS ui
+WORKDIR /src/gawk-telemetry/ui
+COPY gawk-telemetry/ui/package.json gawk-telemetry/ui/package-lock.json ./
+COPY common-ts/oidc-session/package.json /src/common-ts/oidc-session/
+# npm's own default.
+ARG NPM_CACHE=/root/.npm
+RUN --mount=type=bind,from=ci-npm,target=/ci-npm,rw npm ci --cache "$NPM_CACHE"
+COPY common-ts/oidc-session/ /src/common-ts/oidc-session/
+COPY gawk-telemetry/ui/ ./
+RUN npm run build
+
+FROM golang:1.27-trixie AS build
+WORKDIR /src
+# Manifests before sources: the `go mod download` layer then depends on the
+# go.mod/go.sum files alone, and a persistent build cache (a developer's own
+# `docker compose up --build`) reuses it across every edit that does not touch
+# dependencies, instead of re-downloading every module after each change.
+# gawk-telemetry `replace`s gawk-server with ../gawk-server, so that module's
+# manifests are part of its graph.
+COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
+COPY gawk-telemetry/go.mod gawk-telemetry/go.sum ./gawk-telemetry/
+WORKDIR /src/gawk-telemetry
+# Go's own default.
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN --mount=type=bind,from=ci-go,target=/ci-go go mod download
+WORKDIR /src
+COPY gawk-server/ ./gawk-server/
+COPY gawk-telemetry/ ./gawk-telemetry/
+# The bundle lands where //go:embed dist expects it, replacing the committed
+# placeholder directory.
+COPY --from=ui /src/gawk-telemetry/internal/dashboard/dist/ ./gawk-telemetry/internal/dashboard/dist/
+WORKDIR /src/gawk-telemetry
+ARG VERSION=dev
+# -tags duckdb selects internal/sqlengine's real engine (the untagged build gets
+# the stub). CGO_ENABLED=1 follows from the driver, not from a preference.
+RUN CGO_ENABLED=1 go build -tags duckdb -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+      -o /out/gawk-telemetry ./cmd/gawk-telemetry
+
 # The dashboard is a React SPA (ui/) whose build output is embedded into the Go
 # binary. It is built FIRST and in its own stage so the Go build never depends
 # on npm being present — the same split that keeps `go build ./...` working on a
@@ -51,40 +97,6 @@
 # source follows with the UI's. The same layout puts vite.config.ts's
 # `../internal/dashboard/dist` where the Go stage collects it, so the sed that
 # used to rewrite that path is gone.
-FROM node:26-alpine AS ui
-WORKDIR /src/gawk-telemetry/ui
-COPY gawk-telemetry/ui/package.json gawk-telemetry/ui/package-lock.json ./
-COPY common-ts/oidc-session/package.json /src/common-ts/oidc-session/
-RUN npm ci
-COPY common-ts/oidc-session/ /src/common-ts/oidc-session/
-COPY gawk-telemetry/ui/ ./
-RUN npm run build
-
-FROM golang:1.27-trixie AS build
-WORKDIR /src
-# Manifests before sources: the `go mod download` layer then depends on the
-# go.mod/go.sum files alone, and a persistent build cache (a developer's own
-# `docker compose up --build`) reuses it across every edit that does not touch
-# dependencies, instead of re-downloading every module after each change.
-# gawk-telemetry `replace`s gawk-server with ../gawk-server, so that module's
-# manifests are part of its graph.
-COPY gawk-server/go.mod gawk-server/go.sum ./gawk-server/
-COPY gawk-telemetry/go.mod gawk-telemetry/go.sum ./gawk-telemetry/
-WORKDIR /src/gawk-telemetry
-RUN go mod download
-WORKDIR /src
-COPY gawk-server/ ./gawk-server/
-COPY gawk-telemetry/ ./gawk-telemetry/
-# The bundle lands where //go:embed dist expects it, replacing the committed
-# placeholder directory.
-COPY --from=ui /src/gawk-telemetry/internal/dashboard/dist/ ./gawk-telemetry/internal/dashboard/dist/
-WORKDIR /src/gawk-telemetry
-ARG VERSION=dev
-# -tags duckdb selects internal/sqlengine's real engine (the untagged build gets
-# the stub). CGO_ENABLED=1 follows from the driver, not from a preference.
-RUN CGO_ENABLED=1 go build -tags duckdb -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
-      -o /out/gawk-telemetry ./cmd/gawk-telemetry
-
 # `cc`, not `static` and not `base`: this binary links glibc AND the C++
 # runtime DuckDB is written in. `debian13` to match the trixie builder above —
 # see the header. Still distroless, still nonroot, still no shell.

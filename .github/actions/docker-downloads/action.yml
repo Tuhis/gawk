@@ -1,0 +1,72 @@
+# Hands an image build the Go modules, npm packages and pinned files that the
+# runners' shared volume has (/mnt/ci-cache, see go-shared-cache and
+# download-cache). `docker build` can't see that volume, so every image job
+# downloaded them again: 74 to 335 MB each, 2026-12-30.
+#
+# How: collect.py copies what the Dockerfile's `# ci-downloads:` lockfiles name
+# into build contexts of the job's own, and the caller passes this action's
+# outputs to the build. In the Dockerfile each context has an empty stage of
+# the same name, which it replaces:
+#
+#   ci-go     a GOPROXY, put before the real one with the GOPROXY build arg
+#   ci-npm    an npm cache, named by the NPM_CACHE build arg
+#   ci-files  single files, by SHA-256 (the `files` input)
+#
+# Separate, because a context that differs in any file makes every step that
+# mounts it run again. PACKAGE_PROXY, for a Dockerfile that declares it, is the
+# cluster's cache of apt and apk packages, when it answers.
+#
+# Nothing on the volume is trusted. collect.py checks its own copy of each file
+# against the lockfile, and then go, npm and sha256sum check it in the build.
+# Only archives are taken: never GOMODCACHE's unpacked modules, node_modules
+# or a build cache, which nothing can check.
+#
+# Without the volume (GitHub-hosted runners, forks) the outputs are empty, and
+# so are the stages: the build is the one a developer's `docker build` runs.
+# release-please.yml doesn't use this action, on purpose: a release downloads
+# everything itself.
+name: Downloads for an image build
+description: Pass the runners' cached Go modules, npm packages and files to a docker build; a no-op elsewhere.
+
+inputs:
+  dockerfiles:
+    description: The Dockerfiles to be built, space separated, from the repository root.
+    required: true
+  files:
+    description: Single files for ci-files, one `<sha256> <https URL>` per line.
+    required: false
+    default: ""
+  compose-services:
+    description: Services that `docker compose` builds from them, for the compose-file output.
+    required: false
+    default: ""
+
+outputs:
+  build-contexts:
+    description: For build-push-action's build-contexts.
+    value: ${{ steps.collect.outputs.build-contexts }}
+  build-args:
+    description: For build-push-action's build-args.
+    value: ${{ steps.collect.outputs.build-args }}
+  compose-file:
+    description: A compose override that gives the services the same. Empty without the volume.
+    value: ${{ steps.collect.outputs.compose-file }}
+
+runs:
+  using: composite
+  steps:
+    - id: collect
+      shell: bash
+      env:
+        DOCKERFILES: ${{ inputs.dockerfiles }}
+        FILES: ${{ inputs.files }}
+        COMPOSE_SERVICES: ${{ inputs.compose-services }}
+      run: |
+        if ! mountpoint -q /mnt/ci-cache; then
+          echo "No shared volume at /mnt/ci-cache: the build downloads what it needs."
+          exit 0
+        fi
+        # Word splitting is the list's separator. The time limit is for a volume that hangs.
+        # shellcheck disable=SC2086
+        timeout 240 python3 "$GITHUB_ACTION_PATH/collect.py" /mnt/ci-cache "$RUNNER_TEMP/docker-downloads" $DOCKERFILES ||
+          echo "::warning::nothing collected for the image build, which downloads as usual"
