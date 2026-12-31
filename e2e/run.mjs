@@ -300,7 +300,7 @@ async function waitForLine(entry, regex, timeoutMs, what) {
   while (Date.now() < deadline) {
     const m = entry.buf.match(regex);
     if (m) return m[1];
-    if (entry.exited) fail(`${entry.name} exited before ${what} (see out/${entry.name}.log)`);
+    if (entry.exited) fail(`${entry.name} exited before ${what} (see ${OUT}/${entry.name}.log)`);
     await sleep(100);
   }
   fail(`timeout waiting for ${what} from ${entry.name}`);
@@ -1739,7 +1739,7 @@ async function muxerCheckScenario() {
     200,
     'the muxer-check bundle build',
   );
-  if (build.exited.code !== 0) fail('rolldown failed to bundle the muxer check (see out/rolldown.log)');
+  if (build.exited.code !== 0) fail(`rolldown failed to bundle the muxer check (see ${OUT}/rolldown.log)`);
 
   const browser = await launchBrowser();
   try {
