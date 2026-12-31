@@ -411,10 +411,7 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut sh = shell.borrow_mut();
                 sh.pending_create = false;
-                sh.cfg.room.clear();
-                sh.cfg.room_attach_secret.clear();
-                sh.cfg.room_creator_token.clear();
-                sh.cfg.room_server.clear();
+                clear_pending_room(&mut sh.cfg);
                 save_config(&mut sh);
                 refresh_ready(&ui, &sh.cfg, false);
             }
@@ -428,16 +425,10 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
         ui.on_room_detach(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut sh = shell.borrow_mut();
-                let code = match &sh.room {
-                    Some(s) => s.code.clone(),
-                    None => ui.get_room_code().to_string(),
-                };
+                let code = current_room_code(&sh, &ui);
                 sh.left_room = left_room(&code, &sh.room_key_used, sh.room_grant.as_ref());
                 sh.room_leaving = true;
-                sh.cfg.room.clear();
-                sh.cfg.room_attach_secret.clear();
-                sh.cfg.room_creator_token.clear();
-                sh.cfg.room_server.clear();
+                clear_pending_room(&mut sh.cfg);
                 save_config(&mut sh);
                 refresh_ready(&ui, &sh.cfg, sh.pending_create);
                 if let Some(session) = sh.session.clone() {
@@ -503,10 +494,7 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
                 let Some(session) = sh.session.clone() else {
                     return;
                 };
-                let code = match &sh.room {
-                    Some(s) => s.code.clone(),
-                    None => ui.get_room_code().to_string(),
-                };
+                let code = current_room_code(&sh, &ui);
                 if code.is_empty() {
                     return;
                 }
@@ -571,10 +559,7 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
                 // The link friends get carries no grant: the creator token
                 // and an attach key are this broadcaster's own.
                 let sh = shell.borrow();
-                let code = match &sh.room {
-                    Some(s) => s.code.clone(),
-                    None => ui.get_room_code().to_string(),
-                };
+                let code = current_room_code(&sh, &ui);
                 if code.is_empty() {
                     return;
                 }
