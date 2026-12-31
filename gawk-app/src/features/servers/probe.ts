@@ -21,7 +21,8 @@ import {
   type LocalRelayOfferMessage,
   type RelayIdentityMessage,
 } from '../../transport/wire';
-import { isLocalRelayType, parseLocalRelayEvent, readWholeStream } from '../../transport/local-relay';
+import { readStreamBytes } from '../../lib/bytes';
+import { isLocalRelayType, parseLocalRelayEvent } from '../../transport/local-relay';
 import { closeQuietly } from '../../transport/close';
 import { openDatagramWriter, webTransportInit } from '../../transport/connection';
 
@@ -170,7 +171,7 @@ export async function probeRelay(
       for (let n = 0; n < PROBE_MAX_STREAMS; n++) {
         const { value: stream, done } = await streams.read();
         if (done || !stream) break;
-        const buf = await readWholeStream(stream, 4096);
+        const buf = await readStreamBytes(stream, 4096);
         if (buf === null || buf.length < 2) continue;
         try {
           if (buf[1] === TYPE_RELAY_IDENTITY && identity === null) {

@@ -2,6 +2,7 @@
 // pipelines: connect (with dev-cert hash support), a datagram read loop,
 // and a write chain that serializes datagram sends.
 
+import { concatChunks } from '../lib/bytes';
 import { log } from '../lib/logger';
 import {
   CARRIER_PROLOGUE_SIZE,
@@ -424,7 +425,7 @@ async function readOneServerStream(
       if (!(await readMore())) break;
     }
     try {
-      handle(concatChunks(chunks, total));
+      handle(concatChunks(chunks));
     } catch (e) {
       carrier.malformed++;
       log.warn(warning, e);
@@ -518,7 +519,7 @@ async function readOneServerStream(
         if (!(await readMore())) break;
       }
       try {
-        cb.onRelayIdentity?.(parseRelayIdentity(concatChunks(chunks, total)));
+        cb.onRelayIdentity?.(parseRelayIdentity(concatChunks(chunks)));
       } catch (e) {
         carrier.malformed++;
         log.warn('relay identity unreadable:', e);
@@ -538,7 +539,7 @@ async function readOneServerStream(
         if (!(await readMore())) break;
       }
       try {
-        const ev = parseLocalRelayEvent(concatChunks(chunks, total));
+        const ev = parseLocalRelayEvent(concatChunks(chunks));
         cb.onLocalRelay?.(ev);
       } catch (e) {
         carrier.malformed++;
@@ -559,7 +560,7 @@ async function readOneServerStream(
         }
         if (!(await readMore())) break;
       }
-      emitKeyframe(concatChunks(chunks, total), cb.onKeyframe);
+      emitKeyframe(concatChunks(chunks), cb.onKeyframe);
       return;
     }
 
@@ -575,7 +576,7 @@ async function readOneServerStream(
       }
     };
     try {
-      deliver(parser.push(concatChunks(chunks, total).subarray(CARRIER_PROLOGUE_SIZE)));
+      deliver(parser.push(concatChunks(chunks).subarray(CARRIER_PROLOGUE_SIZE)));
       for (;;) {
         const { value, done } = await reader.read();
         if (done) {
@@ -603,16 +604,6 @@ async function readOneServerStream(
   } finally {
     reader.releaseLock();
   }
-}
-
-function concatChunks(chunks: Uint8Array[], total: number): Uint8Array<ArrayBuffer> {
-  const data = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    data.set(c, offset);
-    offset += c.length;
-  }
-  return data;
 }
 
 function emitKeyframe(data: Uint8Array, onKeyframe: (kf: KeyframeStreamFrame) => void): void {
