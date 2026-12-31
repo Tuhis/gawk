@@ -162,7 +162,7 @@ func scannedRoom(r relayscan.RoomAggregate) broadcastRoomJSON {
 	}
 	return broadcastRoomJSON{
 		Name: r.Code, Code: r.DisplayCode, DisplayName: r.DisplayName, Kind: r.Kind, Key: r.Key,
-		Live: true, Participants: &parts, createdAt: formatTime(r.CreatedAt),
+		Live: true, Participants: &parts, createdAt: stamp(r.CreatedAt),
 	}
 }
 

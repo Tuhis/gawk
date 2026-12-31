@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -137,14 +136,14 @@ type popLiveJSON struct {
 
 type popBroadcastJSON struct {
 	// ID is the raw, joinable broadcast ID (docs/42 D8).
-	ID               string               `json:"id"`
-	Label            string               `json:"label,omitempty"`
-	PublisherLanAddr string               `json:"publisherLanAddr,omitempty"`
-	LocalViewers     int                  `json:"localViewers"`
-	OutsideViewers   int                  `json:"outsideViewers"`
-	Forwarded        bool                 `json:"forwarded"`
-	Wall             string               `json:"wall,omitempty"`
-	Links            *attachmentLinksJSON `json:"links,omitempty"`
+	ID               string         `json:"id"`
+	Label            string         `json:"label,omitempty"`
+	PublisherLanAddr string         `json:"publisherLanAddr,omitempty"`
+	LocalViewers     int            `json:"localViewers"`
+	OutsideViewers   int            `json:"outsideViewers"`
+	Forwarded        bool           `json:"forwarded"`
+	Wall             string         `json:"wall,omitempty"`
+	Links            *watchLinkJSON `json:"links,omitempty"`
 }
 
 type popHealthJSON struct {
@@ -343,7 +342,7 @@ func (a *API) renderPop(obj kube.PopObject, live *relayscan.PopAggregate, detail
 				row := popBroadcastJSON{ID: b.ID, Label: b.Label, PublisherLanAddr: b.PublisherLanAddr,
 					LocalViewers: b.LocalViewers, OutsideViewers: b.OutsideViewers, Forwarded: b.Forwarded, Wall: b.Wall}
 				if base := a.opts.Config.AppBaseURL; base != "" {
-					row.Links = &attachmentLinksJSON{Watch: base + "/#/view/" + b.ID}
+					row.Links = &watchLinkJSON{Watch: base + "/#/view/" + b.ID}
 				}
 				bs = append(bs, row)
 			}
@@ -817,15 +816,12 @@ func (a *API) handleDeletePop(w http.ResponseWriter, r *http.Request) {
 // holds the pairing record and its status the link's addresses and the
 // credential; none of it is read here.
 func (a *API) recordPop(ctx context.Context, eventType, actor string, obj kube.PopObject) {
-	raw, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		store.PayloadSummary:        store.SummarizePop(eventType, obj.Name, actor),
 		store.PayloadPop:            obj.Name,
 		store.PayloadPopDisplayName: obj.Pop.Spec.DisplayName,
-	})
-	if err != nil {
-		raw = []byte(`{}`)
 	}
-	a.record(ctx, store.Event{Type: eventType, OccurredAt: a.now(), Actor: actor, Payload: raw})
+	a.record(ctx, store.Event{Type: eventType, OccurredAt: a.now(), Actor: actor, Payload: store.EncodePayload(payload)})
 }
 
 // popName reads the path's PoP name; a malformed one is a 404, since no such

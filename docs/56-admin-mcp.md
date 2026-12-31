@@ -463,7 +463,7 @@ moderation event gains an additive, optional `actorClient` in its `data`:
   `actor` column is what the feed filters on, and nothing filters on the
   client. No migration. It is written under a new `store.PayloadActorClient`
   key by every payload writer that has a caller identity: `killPayload`,
-  `banPayload` and the rooms path in `internal/api`. The reconciler's
+  `store.BanPayload` and the rooms path in `internal/api`. The reconciler's
   events (`internal/kube`, actor `system`) have no token and write none.
 - **Surfaced** in the portal's events view as "*alice@example.com via
   gawk-admin-mcp*" when the client is not the portal's own, and in the

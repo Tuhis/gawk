@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -192,17 +191,12 @@ type roomCountsJSON struct {
 // is streaming.
 type roomAttachmentJSON struct {
 	// BroadcastID is raw and joinable (docs/50 D5).
-	BroadcastID string               `json:"broadcastId"`
-	Label       string               `json:"label,omitempty"`
-	Live        *bool                `json:"live,omitempty"`
-	Viewers     *int                 `json:"viewers,omitempty"`
-	AttachedAt  string               `json:"attachedAt,omitempty"`
-	Links       *attachmentLinksJSON `json:"links,omitempty"`
-}
-
-type attachmentLinksJSON struct {
-	// Watch is <appBaseUrl>/#/view/<broadcastId>.
-	Watch string `json:"watch"`
+	BroadcastID string         `json:"broadcastId"`
+	Label       string         `json:"label,omitempty"`
+	Live        *bool          `json:"live,omitempty"`
+	Viewers     *int           `json:"viewers,omitempty"`
+	AttachedAt  string         `json:"attachedAt,omitempty"`
+	Links       *watchLinkJSON `json:"links,omitempty"`
 }
 
 // roomParticipantJSON is one person in a live room, as its home pod sees it.
@@ -670,14 +664,10 @@ func (a *API) recordRoom(ctx context.Context, eventType, actor string, obj kube.
 	if key := obj.Room.Status.Key; key != "" {
 		payload[store.PayloadRoomKey] = key
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		raw = []byte(`{}`)
-	}
 	a.record(ctx, store.Event{
 		Type:       eventType,
 		OccurredAt: a.now(),
 		Actor:      actor,
-		Payload:    raw,
+		Payload:    store.EncodePayload(payload),
 	})
 }

@@ -12,7 +12,7 @@ func popFixtures() map[string]any {
 	live := popLiveJSON{Pod: "gawk-server-0", Live: 7, Forwarded: 2, OutsideViewers: 11, UplinkMbps: 14.5, UplinkStreams: 2,
 		Uplink: budget, Downlink: budget, DownlinkStreams: 1, GuestsConnected: 23, OffersSent: 19}
 	bcast := popBroadcastJSON{ID: "ABC234", Label: "main pc", PublisherLanAddr: "192.168.1.41", LocalViewers: 5,
-		OutsideViewers: 4, Forwarded: true, Wall: "on", Links: &attachmentLinksJSON{Watch: "https://gawk.example/#/view/ABC234"}}
+		OutsideViewers: 4, Forwarded: true, Wall: "on", Links: &watchLinkJSON{Watch: "https://gawk.example/#/view/ABC234"}}
 	health := popHealthJSON{Key: "firewall", OK: false, Detail: "UDP 4433 is blocked"}
 	bs, hs := []popBroadcastJSON{bcast}, []popHealthJSON{health}
 	pop := popJSON{

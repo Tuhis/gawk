@@ -207,7 +207,7 @@ func roomClosedRow(ev Event) store.Event {
 		Category:   store.CategoryModeration,
 		OccurredAt: ev.Time,
 		Actor:      "system",
-		Payload:    mustJSON(payload),
+		Payload:    store.EncodePayload(payload),
 	}
 }
 
@@ -236,16 +236,5 @@ func activityPayload(ev Event, rowType string) json.RawMessage {
 	if reason := ev.str(keyReason); reason != "" {
 		out[store.PayloadReason] = reason
 	}
-	return mustJSON(out)
-}
-
-// mustJSON encodes a payload map. Every value in one is a string or raw JSON
-// that already parsed, so the error path is unreachable — and an empty payload
-// beats losing the row if it ever is reached.
-func mustJSON(v map[string]any) json.RawMessage {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return body
+	return store.EncodePayload(out)
 }

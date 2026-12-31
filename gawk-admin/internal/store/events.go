@@ -29,6 +29,11 @@ const (
 // assigned ID — which is also the cursor the portal feed pages by, and the
 // foreign key every webhook delivery hangs off.
 func (s *Store) AppendEvent(ctx context.Context, e Event) (Event, error) {
+	return s.insertEvent(ctx, s.pool, e)
+}
+
+// insertEvent is AppendEvent on q: the pool, or appendEventTx's transaction.
+func (s *Store) insertEvent(ctx context.Context, q rowQuerier, e Event) (Event, error) {
 	if e.OccurredAt.IsZero() {
 		e.OccurredAt = s.now()
 	}
@@ -41,9 +46,9 @@ func (s *Store) AppendEvent(ctx context.Context, e Event) (Event, error) {
 	if category == "" {
 		category = CategoryModeration
 	}
-	const q = `INSERT INTO moderation_events (type, occurred_at, actor, broadcast_key, broadcast_id, payload, category)
+	const sql = `INSERT INTO moderation_events (type, occurred_at, actor, broadcast_key, broadcast_id, payload, category)
 		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ` + eventColumns
-	row := s.pool.QueryRow(ctx, q, e.Type, e.OccurredAt, e.Actor,
+	row := q.QueryRow(ctx, sql, e.Type, e.OccurredAt, e.Actor,
 		nullString(e.BroadcastKey), nullString(e.BroadcastID), []byte(payload), category)
 	out, err := scanEvent(row)
 	if err != nil {
@@ -93,25 +98,9 @@ func (s *Store) AppendEventAndEnqueue(ctx context.Context, e Event, config []Con
 // so a page cannot be lost between the two. e.Category is honoured — empty is
 // moderation — because content_flag.observed is a screening row.
 func (s *Store) appendEventTx(ctx context.Context, tx pgx.Tx, e Event, config []ConfigWebhook) (Event, error) {
-	if e.OccurredAt.IsZero() {
-		e.OccurredAt = s.now()
-	}
-	e.OccurredAt = e.OccurredAt.UTC()
-	payload := e.Payload
-	if len(payload) == 0 {
-		payload = json.RawMessage(`{}`)
-	}
-	category := e.Category
-	if category == "" {
-		category = CategoryModeration
-	}
-
-	const q = `INSERT INTO moderation_events (type, occurred_at, actor, broadcast_key, broadcast_id, payload, category)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ` + eventColumns
-	out, err := scanEvent(tx.QueryRow(ctx, q, e.Type, e.OccurredAt, e.Actor,
-		nullString(e.BroadcastKey), nullString(e.BroadcastID), []byte(payload), category))
+	out, err := s.insertEvent(ctx, tx, e)
 	if err != nil {
-		return Event{}, fmt.Errorf("store: append event: %w", err)
+		return Event{}, err
 	}
 
 	if err := s.enqueueDeliveriesTx(ctx, tx, out.ID, out, config); err != nil {
@@ -315,10 +304,7 @@ func SummarizeWithEnforcement(eventType string, targetType moderation.TargetType
 	ban := banPhrase(targetType, broadcastID)
 	switch eventType {
 	case EventBroadcastKilled:
-		subject := "a broadcast"
-		if broadcastID != "" {
-			subject = "broadcast " + broadcastID
-		}
+		subject := broadcastName(broadcastID)
 		if pending {
 			// The verb moves from "was terminated" to "a kill … was recorded"
 			// on purpose: the recording is the only part that happened.
@@ -353,10 +339,7 @@ func SummarizeWithEnforcement(eventType string, targetType moderation.TargetType
 		// The flag sentences need the flag; every R40 producer writes one, so
 		// this is the no-payload fallback a delivery must still be able to
 		// render (§4.10: never an empty notification).
-		subject := "a broadcast"
-		if broadcastID != "" {
-			subject = "broadcast " + broadcastID
-		}
+		subject := broadcastName(broadcastID)
 		switch eventType {
 		case EventContentFlag:
 			return "content flag raised on " + subject

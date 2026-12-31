@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -108,10 +107,10 @@ type flagScoresJSON struct {
 	Mean float64 `json:"mean"`
 }
 
-// watchLinkJSON carries a flag's watch link, built from -app-base-url exactly
-// like a broadcast row's: it is how an operator judges a flag (OD4), and an
-// observed flag is worth listing only because it can be watched while the
-// trigger is on screen (OD14).
+// watchLinkJSON carries a broadcast's watch link, <appBaseUrl>/#/view/<id>, on
+// a room's attachment, a PoP's broadcast, a flag and a timeline. It is how an
+// operator judges a flag (OD4), and an observed flag is worth listing only
+// because it can be watched while the trigger is on screen (OD14).
 type watchLinkJSON struct {
 	Watch string `json:"watch"`
 }
@@ -183,8 +182,8 @@ func (a *API) renderFlag(f store.ContentFlag, mutes map[string]store.Mute) conte
 		out.ClearedAt = stamp(*f.ClearedAt)
 	}
 	out.Kind = f.Kind
-	if base := a.opts.Config.AppBaseURL; base != "" && f.Kind != screening.KindCamera {
-		out.Links = &watchLinkJSON{Watch: base + "/#/view/" + f.BroadcastID}
+	if f.Kind != screening.KindCamera {
+		out.Links = a.watchLink(f.BroadcastID)
 	}
 	return out
 }
@@ -781,7 +780,7 @@ func (a *API) recordRoomScreening(ctx context.Context, actor string, obj kube.Ro
 		Type:       store.EventRoomScreeningChanged,
 		OccurredAt: a.now(),
 		Actor:      actor,
-		Payload:    marshalPayload(payload),
+		Payload:    store.EncodePayload(payload),
 	})
 }
 
@@ -992,12 +991,4 @@ func (a *API) PruneScreening(ctx context.Context) {
 		a.log.Info("pruned screening data", "flags", n.Flags, "events", n.Events, "samples", n.Samples,
 			"sessions", n.Sessions, "olderThan", a.opts.Config.ScreeningSampleRetention.String())
 	}
-}
-
-func marshalPayload(v map[string]any) json.RawMessage {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return raw
 }

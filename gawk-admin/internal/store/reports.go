@@ -880,7 +880,7 @@ func reportEvent(typ string, r ReportIncident, actor string, at time.Time, summa
 	if len(r.BroadcastIDs) > 0 {
 		bid = r.BroadcastIDs[0]
 	}
-	return Event{Type: typ, OccurredAt: at, Actor: actor, BroadcastID: bid, Payload: mustJSON(payload)}
+	return Event{Type: typ, OccurredAt: at, Actor: actor, BroadcastID: bid, Payload: EncodePayload(payload)}
 }
 
 // ReportPayload is a report event's payload as a delivery may read it: every

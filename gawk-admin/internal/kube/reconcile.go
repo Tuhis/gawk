@@ -250,11 +250,7 @@ func roomPayload(name string, seen roomSeen, summary string) json.RawMessage {
 	if seen.key != "" {
 		payload[store.PayloadRoomKey] = seen.key
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return raw
+	return store.EncodePayload(payload)
 }
 
 // Project writes one ban row's CR: upsert while it is active, delete once it
@@ -418,7 +414,7 @@ func (r *Reconciler) adopt(ctx context.Context, cr BanObject) {
 		OccurredAt:  r.opts.Now(),
 		Actor:       created.CreatedBy,
 		BroadcastID: created.BroadcastID(),
-		Payload:     eventPayload(created, store.Summarize(store.EventBanCreated, created.Target.Type, created.BroadcastID(), created.CreatedBy)),
+		Payload:     store.BanPayload(created, created.Reason, store.Summarize(store.EventBanCreated, created.Target.Type, created.BroadcastID(), created.CreatedBy), store.EnforcementInSync),
 	}
 	r.record(ctx, ev)
 }
@@ -432,7 +428,7 @@ func (r *Reconciler) emitExpired(ctx context.Context, b store.Ban) {
 		OccurredAt:  r.opts.Now(),
 		Actor:       "system",
 		BroadcastID: b.BroadcastID(),
-		Payload:     eventPayload(b, store.Summarize(store.EventBanExpired, b.Target.Type, b.BroadcastID(), "")),
+		Payload:     store.BanPayload(b, b.Reason, store.Summarize(store.EventBanExpired, b.Target.Type, b.BroadcastID(), ""), store.EnforcementInSync),
 	}
 	r.record(ctx, ev)
 	r.log.Info("ban expired", "banId", b.ID, "targetType", b.Target.Type)
@@ -466,28 +462,4 @@ func sameSpec(rec moderation.Record, b store.Ban) bool {
 	default:
 		return rec.ExpiresAt.Equal(*b.ExpiresAt)
 	}
-}
-
-// eventPayload is the context for a ban event. It may carry the target —
-// including an IP CIDR — because the payload itself never leaves: a webhook
-// delivery is built from typed fields (internal/notify's buildEvent), which
-// read the target's TYPE through store.Event.TargetType and never its value,
-// so no address reaches a receiver (docs/42 D8, unchanged by docs/52 D9).
-func eventPayload(b store.Ban, summary string) json.RawMessage {
-	payload := map[string]any{
-		store.PayloadSummary: summary,
-		"target":             b.Target,
-		"banId":              b.ID.String(),
-	}
-	if b.Reason != "" {
-		payload[store.PayloadReason] = b.Reason
-	}
-	if b.ExpiresAt != nil {
-		payload["expiresAt"] = b.ExpiresAt.UTC().Format(time.RFC3339)
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return raw
 }

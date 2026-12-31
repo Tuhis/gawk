@@ -14,11 +14,10 @@
 package openapi
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 
@@ -104,16 +103,11 @@ func New(opts Options) (*Document, error) {
 	}
 	substituteRoles(doc, opts.Roles)
 
-	out, err := json.Marshal(doc)
+	out, err := finish(doc, version)
 	if err != nil {
-		return nil, fmt.Errorf("openapi: re-encoding the document: %w", err)
+		return nil, fmt.Errorf("openapi: %w", err)
 	}
-	sum := sha256.Sum256(out)
-	return &Document{
-		json:    out,
-		etag:    `"` + hex.EncodeToString(sum[:]) + `"`,
-		version: version,
-	}, nil
+	return out, nil
 }
 
 // substituteRoles rewrites every operation's `x-gawk-roles` from the symbolic
@@ -210,7 +204,8 @@ func (d *Document) Handler() http.Handler {
 // entry by entry, because that is what a browser sends after it has seen the
 // document more than once.
 func etagMatches(header, etag string) bool {
-	for _, candidate := range splitList(header) {
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.Trim(candidate, " \t")
 		if candidate == "*" || candidate == etag {
 			return true
 		}
@@ -221,26 +216,4 @@ func etagMatches(header, etag string) bool {
 		}
 	}
 	return false
-}
-
-func splitList(header string) []string {
-	out := []string{}
-	start := 0
-	for i := 0; i <= len(header); i++ {
-		if i < len(header) && header[i] != ',' {
-			continue
-		}
-		field := header[start:i]
-		for len(field) > 0 && (field[0] == ' ' || field[0] == '\t') {
-			field = field[1:]
-		}
-		for len(field) > 0 && (field[len(field)-1] == ' ' || field[len(field)-1] == '\t') {
-			field = field[:len(field)-1]
-		}
-		if field != "" {
-			out = append(out, field)
-		}
-		start = i + 1
-	}
-	return out
 }

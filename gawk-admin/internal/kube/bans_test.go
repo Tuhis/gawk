@@ -5,9 +5,11 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/kube"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
@@ -82,6 +84,35 @@ func TestCRClientUpsertIsIdempotentAndUpdatesInPlace(t *testing.T) {
 	}
 	if got.Record.Target.Value != "ABC234" {
 		t.Fatalf("target was not normalized into the CR: %q", got.Record.Target.Value)
+	}
+}
+
+// Another replica creating the CR between Upsert's Get and Create is not an
+// error: the name is deterministic, so Upsert updates that object instead.
+func TestCRClientUpsertUpdatesACRCreatedInBetween(t *testing.T) {
+	c, dc := newFakeCRClient(t)
+	ctx := context.Background()
+	if err := c.Upsert(ctx, idRecord("abc234"), "ban-1"); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+
+	missed := false
+	dc.PrependReactor("get", "bans", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if missed {
+			return false, nil, nil
+		}
+		missed = true
+		return true, nil, apierrors.NewNotFound(moderation.GroupVersionResource.GroupResource(), "ban-id-abc234")
+	})
+	if err := c.Upsert(ctx, idRecord("abc234"), "ban-2"); err != nil {
+		t.Fatalf("Upsert after losing the race: %v", err)
+	}
+	list, err := c.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %d objects (err=%v), want 1", len(list), err)
+	}
+	if !missed || list[0].BanID != "ban-2" {
+		t.Fatalf("ban-id annotation = %q (raced %v), want the newest row's ID", list[0].BanID, missed)
 	}
 }
 

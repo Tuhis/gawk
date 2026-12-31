@@ -158,7 +158,11 @@ func (c *CRClient) Upsert(ctx context.Context, rec moderation.Record, banID stri
 			if apierrors.IsAlreadyExists(err) {
 				// Another replica created it between our Get and Create. The
 				// name is deterministic, so their object is the one we wanted.
-				return c.update(ctx, name, desired)
+				existing, err := c.ri.Get(ctx, name, metav1.GetOptions{})
+				if err != nil {
+					return fmt.Errorf("kube: get ban %s: %w", name, err)
+				}
+				return c.update(ctx, desired, existing.GetResourceVersion())
 			}
 			return fmt.Errorf("kube: create ban %s: %w", name, err)
 		}
@@ -166,30 +170,19 @@ func (c *CRClient) Upsert(ctx context.Context, rec moderation.Record, banID stri
 	case err != nil:
 		return fmt.Errorf("kube: get ban %s: %w", name, err)
 	default:
-		desired.ResourceVersion = existing.GetResourceVersion()
-		obj, err := toUnstructured(desired)
-		if err != nil {
-			return err
-		}
-		if _, err := c.ri.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("kube: update ban %s: %w", name, err)
-		}
-		return nil
+		return c.update(ctx, desired, existing.GetResourceVersion())
 	}
 }
 
-func (c *CRClient) update(ctx context.Context, name string, desired *moderation.Ban) error {
-	existing, err := c.ri.Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("kube: get ban %s: %w", name, err)
-	}
-	desired.ResourceVersion = existing.GetResourceVersion()
+// update writes desired over the object read at resourceVersion.
+func (c *CRClient) update(ctx context.Context, desired *moderation.Ban, resourceVersion string) error {
+	desired.ResourceVersion = resourceVersion
 	obj, err := toUnstructured(desired)
 	if err != nil {
 		return err
 	}
 	if _, err := c.ri.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("kube: update ban %s: %w", name, err)
+		return fmt.Errorf("kube: update ban %s: %w", desired.Name, err)
 	}
 	return nil
 }

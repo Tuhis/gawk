@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -123,16 +124,7 @@ func (s *Store) ListBanHistory(ctx context.Context, after *BanCursor, limit int)
 	if err != nil {
 		return nil, fmt.Errorf("store: list ban history: %w", err)
 	}
-	defer rows.Close()
-	out := []Ban{}
-	for rows.Next() {
-		b, err := scanBan(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list ban history: %w", err)
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+	return collectBans(rows, "list ban history")
 }
 
 // ListBans returns bans newest first. state is FilterActive or FilterAll;
@@ -152,16 +144,7 @@ func (s *Store) ListBans(ctx context.Context, state string) ([]Ban, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list bans: %w", err)
 	}
-	defer rows.Close()
-	out := []Ban{}
-	for rows.Next() {
-		b, err := scanBan(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list bans: %w", err)
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+	return collectBans(rows, "list bans")
 }
 
 // GetBan returns one ban by ID.
@@ -287,12 +270,44 @@ func (s *Store) expire(ctx context.Context, q string, args ...any) ([]Ban, error
 	if err != nil {
 		return nil, fmt.Errorf("store: expire bans: %w", err)
 	}
+	return collectBans(rows, "expire bans")
+}
+
+// BanPayload is the context for a ban event, whoever writes it: the portal's
+// handlers or the reconciler. It may carry the target — including an IP CIDR —
+// because the payload itself never leaves Postgres and the portal: a webhook
+// delivery is built from typed fields (internal/notify's buildEvent), which
+// read the target's TYPE through Event.TargetType and never its value, so no
+// address reaches a receiver (docs/42 D8, unchanged by docs/52 D9).
+func BanPayload(b Ban, reason, summary string, enforcement EnforcementState) json.RawMessage {
+	payload := map[string]any{
+		PayloadSummary: summary,
+		"target":       b.Target,
+		"banId":        b.ID.String(),
+	}
+	if reason != "" {
+		payload[PayloadReason] = reason
+	}
+	// Written only when there is something to say, so an in-sync event's
+	// payload — and the webhook body derived from it — stays exactly what it
+	// has always been (§4.10: absence means record and enforcement agree).
+	if enforcement != EnforcementInSync {
+		payload[PayloadEnforcement] = string(enforcement)
+	}
+	if b.ExpiresAt != nil {
+		payload["expiresAt"] = b.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return EncodePayload(payload)
+}
+
+// collectBans reads every row; op names the caller in a scan error.
+func collectBans(rows pgx.Rows, op string) ([]Ban, error) {
 	defer rows.Close()
 	out := []Ban{}
 	for rows.Next() {
 		b, err := scanBan(rows)
 		if err != nil {
-			return nil, fmt.Errorf("store: expire bans: %w", err)
+			return nil, fmt.Errorf("store: %s: %w", op, err)
 		}
 		out = append(out, b)
 	}

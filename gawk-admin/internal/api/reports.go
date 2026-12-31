@@ -694,7 +694,7 @@ func (a *API) banParticipant(ctx context.Context, target moderation.Target, reas
 		OccurredAt:  a.now(),
 		Actor:       actor,
 		BroadcastID: created.BroadcastID(),
-		Payload: banPayload(typeOnly, reason,
+		Payload: store.BanPayload(typeOnly, reason,
 			store.SummarizeWithEnforcement(store.EventBanCreated, moderation.TargetIP, created.BroadcastID(), actor, enforcement),
 			enforcement),
 	})

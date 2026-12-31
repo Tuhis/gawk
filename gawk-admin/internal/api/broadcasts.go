@@ -285,11 +285,7 @@ func killPayload(reason, summary string, cooldownSeconds int, banID string, enfo
 	if enforcement != store.EnforcementInSync {
 		payload[store.PayloadEnforcement] = string(enforcement)
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return raw
+	return store.EncodePayload(payload)
 }
 
 // normalizeBroadcastID runs an ID through the shared normalization so the API,
