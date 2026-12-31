@@ -277,12 +277,7 @@ export function parseSessionClosing(msg: Uint8Array): number {
   if (msg.length < SESSION_CLOSING_SIZE) {
     throw new WireError(`message too short: ${msg.length} bytes, need ${SESSION_CLOSING_SIZE} for session closing`);
   }
-  if (msg[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${msg[0].toString(16)}`);
-  }
-  if (msg[1] !== TYPE_SESSION_CLOSING) {
-    throw new WireError(`unexpected message type 0x${msg[1].toString(16)}, want session closing`);
-  }
+  checkVersionAndType(msg, TYPE_SESSION_CLOSING, 'session closing');
   if (msg.length !== SESSION_CLOSING_SIZE) {
     throw new WireError(`invalid session closing: ${msg.length} bytes, want ${SESSION_CLOSING_SIZE}`);
   }
@@ -353,6 +348,16 @@ export function peekType(dgram: Uint8Array): { version: number; msgType: number 
   return { version: dgram[0], msgType: dgram[1] };
 }
 
+// The caller has checked that msg holds the two bytes.
+function checkVersionAndType(msg: Uint8Array, msgType: number, what: string): void {
+  if (msg[0] !== WIRE_VERSION) {
+    throw new WireError(`unsupported version 0x${msg[0].toString(16)}`);
+  }
+  if (msg[1] !== msgType) {
+    throw new WireError(`unexpected message type 0x${msg[1].toString(16)}, want ${what}`);
+  }
+}
+
 export function encodeVideoChunk(header: VideoChunkHeader, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   if (payload.length > MAX_CHUNK_PAYLOAD) {
     throw new WireError(`payload ${payload.length} bytes exceeds MAX_CHUNK_PAYLOAD ${MAX_CHUNK_PAYLOAD}`);
@@ -383,12 +388,7 @@ export function parseVideoChunk(dgram: Uint8Array): { header: VideoChunkHeader; 
       `datagram too short: ${dgram.length} bytes, need at least ${VIDEO_CHUNK_HEADER_SIZE} for video chunk`,
     );
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_VIDEO_CHUNK) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want video chunk`);
-  }
+  checkVersionAndType(dgram, TYPE_VIDEO_CHUNK, 'video chunk');
   const view = new DataView(dgram.buffer, dgram.byteOffset, dgram.byteLength);
   const header: VideoChunkHeader = {
     keyframe: (dgram[2] & FLAG_KEYFRAME) !== 0,
@@ -429,12 +429,7 @@ export function parseDecoderConfig(dgram: Uint8Array): DecoderConfigMessage {
   if (dgram.length < 4) {
     throw new WireError(`datagram too short: ${dgram.length} bytes, need at least 4 for decoder config`);
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_DECODER_CONFIG) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want decoder config`);
-  }
+  checkVersionAndType(dgram, TYPE_DECODER_CONFIG, 'decoder config');
   const codecLen = dgram[3];
   if (codecLen === 0) {
     throw new WireError('invalid codec string: empty');
@@ -507,12 +502,7 @@ export function parseStreamFrameHeader(buf: Uint8Array): StreamFrameHeader {
       `stream frame header too short: ${buf.length} bytes, need at least ${STREAM_FRAME_HEADER_SIZE}`,
     );
   }
-  if (buf[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${buf[0].toString(16)}`);
-  }
-  if (buf[1] !== TYPE_STREAM_FRAME) {
-    throw new WireError(`unexpected message type 0x${buf[1].toString(16)}, want stream frame`);
-  }
+  checkVersionAndType(buf, TYPE_STREAM_FRAME, 'stream frame');
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const header: StreamFrameHeader = {
     keyframe: (buf[2] & FLAG_KEYFRAME) !== 0,
@@ -555,12 +545,7 @@ export function parseTimeSync(dgram: Uint8Array): TimeSyncMessage {
   if (dgram.length !== TIME_SYNC_SIZE) {
     throw new WireError(`time sync must be exactly ${TIME_SYNC_SIZE} bytes, got ${dgram.length}`);
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_TIME_SYNC) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want time sync`);
-  }
+  checkVersionAndType(dgram, TYPE_TIME_SYNC, 'time sync');
   const view = new DataView(dgram.buffer, dgram.byteOffset, dgram.byteLength);
   return {
     clientTimeUs: view.getBigUint64(2),
@@ -585,12 +570,7 @@ export function parseClockMapping(dgram: Uint8Array): bigint {
       `clock mapping must be exactly ${CLOCK_MAPPING_SIZE} bytes, got ${dgram.length}`,
     );
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_CLOCK_MAPPING) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want clock mapping`);
-  }
+  checkVersionAndType(dgram, TYPE_CLOCK_MAPPING, 'clock mapping');
   const view = new DataView(dgram.buffer, dgram.byteOffset, dgram.byteLength);
   return view.getBigInt64(2);
 }
@@ -631,12 +611,7 @@ export function parseDeliveryAck(dgram: Uint8Array): DeliveryAckMessage {
   if (dgram.length !== DELIVERY_ACK_SIZE) {
     throw new WireError(`delivery ack must be exactly ${DELIVERY_ACK_SIZE} bytes, got ${dgram.length}`);
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_DELIVERY_ACK) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want delivery ack`);
-  }
+  checkVersionAndType(dgram, TYPE_DELIVERY_ACK, 'delivery ack');
   const mode = DELIVERY_MODES[dgram[2]];
   if (mode === undefined) {
     throw new WireError(`unknown delivery mode ${dgram[2]}`);
@@ -689,12 +664,7 @@ export function parseVideoUndeliverable(dgram: Uint8Array): VideoUndeliverableMe
       `video undeliverable must be exactly ${VIDEO_UNDELIVERABLE_SIZE} bytes, got ${dgram.length}`,
     );
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_VIDEO_UNDELIVERABLE) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want video undeliverable`);
-  }
+  checkVersionAndType(dgram, TYPE_VIDEO_UNDELIVERABLE, 'video undeliverable');
   const view = new DataView(dgram.buffer, dgram.byteOffset, dgram.byteLength);
   return { keyframeId: view.getUint32(2), stalledMs: view.getUint32(6) };
 }
@@ -718,12 +688,7 @@ export function parseViewerCount(dgram: Uint8Array): number {
   if (dgram.length !== VIEWER_COUNT_SIZE) {
     throw new WireError(`viewer count must be exactly ${VIEWER_COUNT_SIZE} bytes, got ${dgram.length}`);
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_VIEWER_COUNT) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want viewer count`);
-  }
+  checkVersionAndType(dgram, TYPE_VIEWER_COUNT, 'viewer count');
   const view = new DataView(dgram.buffer, dgram.byteOffset, dgram.byteLength);
   return view.getUint32(2);
 }
@@ -744,15 +709,7 @@ export function encodeResumeToken(token: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 export function parseResumeToken(msg: Uint8Array): Uint8Array {
-  if (msg.length < 3) {
-    throw new WireError(`message too short: ${msg.length} bytes, need at least 3 for resume token`);
-  }
-  if (msg[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${msg[0].toString(16)}`);
-  }
-  if (msg[1] !== TYPE_RESUME_TOKEN) {
-    throw new WireError(`unexpected message type 0x${msg[1].toString(16)}, want resume token`);
-  }
+  checkRoomPrefix(msg, TYPE_RESUME_TOKEN, 3, 'resume token');
   const tokenLen = msg[2];
   if (tokenLen === 0 || 3 + tokenLen !== msg.length) {
     throw new WireError(`invalid resume token: declared ${tokenLen} bytes in ${msg.length}-byte message`);
@@ -800,12 +757,7 @@ export function parseTelemetryHello(msg: Uint8Array): TelemetryHelloMessage {
   if (msg.length !== TELEMETRY_HELLO_SIZE) {
     throw new WireError(`telemetry hello must be exactly ${TELEMETRY_HELLO_SIZE} bytes, got ${msg.length}`);
   }
-  if (msg[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${msg[0].toString(16)}`);
-  }
-  if (msg[1] !== TYPE_TELEMETRY_HELLO) {
-    throw new WireError(`unexpected message type 0x${msg[1].toString(16)}, want telemetry hello`);
-  }
+  checkVersionAndType(msg, TYPE_TELEMETRY_HELLO, 'telemetry hello');
   if ((msg[2] & ~TELEMETRY_FLAG_ENABLED) !== 0) {
     throw new WireError(`telemetry hello sets reserved flag bits (0x${msg[2].toString(16)})`);
   }
@@ -967,12 +919,7 @@ export function parseAudioFrame(dgram: Uint8Array): { header: AudioFrameHeader; 
       `datagram too short: ${dgram.length} bytes, need at least ${AUDIO_FRAME_HEADER_SIZE} for audio frame`,
     );
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_AUDIO_FRAME) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want audio frame`);
-  }
+  checkVersionAndType(dgram, TYPE_AUDIO_FRAME, 'audio frame');
   if (dgram.length === AUDIO_FRAME_HEADER_SIZE) {
     throw new WireError('invalid audio payload: empty');
   }
@@ -1012,12 +959,7 @@ export function parseAudioConfig(dgram: Uint8Array): AudioConfigMessage {
   if (dgram.length < 4) {
     throw new WireError(`datagram too short: ${dgram.length} bytes, need at least 4 for audio config`);
   }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_AUDIO_CONFIG) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want audio config`);
-  }
+  checkVersionAndType(dgram, TYPE_AUDIO_CONFIG, 'audio config');
   const codecLen = dgram[3];
   if (codecLen === 0) {
     throw new WireError('invalid codec string: empty');
@@ -1067,24 +1009,14 @@ export function parseCarrierPrologue(buf: Uint8Array): void {
   if (buf.length < CARRIER_PROLOGUE_SIZE) {
     throw new WireError(`carrier prologue too short: ${buf.length} bytes, need ${CARRIER_PROLOGUE_SIZE}`);
   }
-  if (buf[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${buf[0].toString(16)}`);
-  }
-  if (buf[1] !== TYPE_RELIABLE_CARRIER) {
-    throw new WireError(`unexpected message type 0x${buf[1].toString(16)}, want reliable carrier`);
-  }
+  checkVersionAndType(buf, TYPE_RELIABLE_CARRIER, 'reliable carrier');
 }
 
 export function parseKeyframeCarrierPrologue(buf: Uint8Array): void {
   if (buf.length < CARRIER_PROLOGUE_SIZE) {
     throw new WireError(`keyframe carrier prologue too short: ${buf.length} bytes, need ${CARRIER_PROLOGUE_SIZE}`);
   }
-  if (buf[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${buf[0].toString(16)}`);
-  }
-  if (buf[1] !== TYPE_KEYFRAME_CARRIER) {
-    throw new WireError(`unexpected message type 0x${buf[1].toString(16)}, want keyframe carrier`);
-  }
+  checkVersionAndType(buf, TYPE_KEYFRAME_CARRIER, 'keyframe carrier');
 }
 
 // Incremental record framing for a carrier stream: push() arbitrary read
@@ -1135,15 +1067,7 @@ export class CarrierRecordParser {
 export const BROADCAST_ID_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
 export function parseBroadcastAnnounce(dgram: Uint8Array): string {
-  if (dgram.length < 3) {
-    throw new WireError(`message too short: ${dgram.length} bytes, need at least 3 for broadcast announce`);
-  }
-  if (dgram[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${dgram[0].toString(16)}`);
-  }
-  if (dgram[1] !== TYPE_BROADCAST_ANNOUNCE) {
-    throw new WireError(`unexpected message type 0x${dgram[1].toString(16)}, want broadcast announce`);
-  }
+  checkRoomPrefix(dgram, TYPE_BROADCAST_ANNOUNCE, 3, 'broadcast announce');
   const idLen = dgram[2];
   if (3 + idLen !== dgram.length) {
     throw new WireError(`expected ${3 + idLen} bytes for ID length ${idLen}, got ${dgram.length}`);
@@ -1261,12 +1185,7 @@ export function parseRelayIdentity(msg: Uint8Array): RelayIdentityMessage {
   if (msg.length < 5) {
     throw new WireError(`relay identity needs at least 5 bytes, got ${msg.length}`);
   }
-  if (msg[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${msg[0].toString(16)}`);
-  }
-  if (msg[1] !== TYPE_RELAY_IDENTITY) {
-    throw new WireError(`unexpected message type 0x${msg[1].toString(16)}, want relay identity`);
-  }
+  checkVersionAndType(msg, TYPE_RELAY_IDENTITY, 'relay identity');
   if (msg[2] !== 0) {
     throw new WireError(`relay identity sets reserved flag bits (0x${msg[2].toString(16)})`);
   }
@@ -1338,12 +1257,7 @@ export function parseTelemetryEndpoint(msg: Uint8Array): string {
   if (msg.length < 6) {
     throw new WireError(`telemetry endpoint needs at least 6 bytes, got ${msg.length}`);
   }
-  if (msg[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${msg[0].toString(16)}`);
-  }
-  if (msg[1] !== TYPE_TELEMETRY_ENDPOINT) {
-    throw new WireError(`unexpected message type 0x${msg[1].toString(16)}, want telemetry endpoint`);
-  }
+  checkVersionAndType(msg, TYPE_TELEMETRY_ENDPOINT, 'telemetry endpoint');
   if (msg[2] !== 0) {
     throw new WireError(`telemetry endpoint sets reserved flag bits (0x${msg[2].toString(16)})`);
   }
@@ -2383,12 +2297,7 @@ function checkRoomPrefix(msg: Uint8Array, msgType: number, minLen: number, what:
   if (msg.length < minLen) {
     throw new WireError(`message too short: ${msg.length} bytes, need at least ${minLen} for ${what}`);
   }
-  if (msg[0] !== WIRE_VERSION) {
-    throw new WireError(`unsupported version 0x${msg[0].toString(16)}`);
-  }
-  if (msg[1] !== msgType) {
-    throw new WireError(`unexpected message type 0x${msg[1].toString(16)}, want ${what}`);
-  }
+  checkVersionAndType(msg, msgType, what);
 }
 
 // Growable byte sink for the variable-length room encoders.
