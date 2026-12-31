@@ -124,16 +124,7 @@ func (s *Store) ListBanHistory(ctx context.Context, after *BanCursor, limit int)
 	if err != nil {
 		return nil, fmt.Errorf("store: list ban history: %w", err)
 	}
-	defer rows.Close()
-	out := []Ban{}
-	for rows.Next() {
-		b, err := scanBan(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list ban history: %w", err)
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+	return collectBans(rows, "list ban history")
 }
 
 // ListBans returns bans newest first. state is FilterActive or FilterAll;
@@ -153,16 +144,7 @@ func (s *Store) ListBans(ctx context.Context, state string) ([]Ban, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list bans: %w", err)
 	}
-	defer rows.Close()
-	out := []Ban{}
-	for rows.Next() {
-		b, err := scanBan(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list bans: %w", err)
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+	return collectBans(rows, "list bans")
 }
 
 // GetBan returns one ban by ID.
@@ -288,16 +270,7 @@ func (s *Store) expire(ctx context.Context, q string, args ...any) ([]Ban, error
 	if err != nil {
 		return nil, fmt.Errorf("store: expire bans: %w", err)
 	}
-	defer rows.Close()
-	out := []Ban{}
-	for rows.Next() {
-		b, err := scanBan(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: expire bans: %w", err)
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+	return collectBans(rows, "expire bans")
 }
 
 // BanPayload is the context for a ban event, whoever writes it: the portal's
@@ -325,6 +298,20 @@ func BanPayload(b Ban, reason, summary string, enforcement EnforcementState) jso
 		payload["expiresAt"] = b.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	return EncodePayload(payload)
+}
+
+// collectBans reads every row; op names the caller in a scan error.
+func collectBans(rows pgx.Rows, op string) ([]Ban, error) {
+	defer rows.Close()
+	out := []Ban{}
+	for rows.Next() {
+		b, err := scanBan(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: %s: %w", op, err)
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
 }
 
 func scanBan(row pgx.Row) (Ban, error) {
