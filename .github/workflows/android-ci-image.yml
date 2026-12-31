@@ -87,10 +87,18 @@ jobs:
             echo "No in-cluster registry cache here; nothing to warm."
             exit 0
           fi
-          out=$(curl -s -o /dev/null -I --max-time 600 -w '%{http_code} %{time_total}s' \
-            -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json' \
-            "http://$mirror:5000/v2/tuhis/gawk-android-ci/manifests/latest" || true)
-          echo "registry cache: $out"
+          # The tag names an index, and asking zot for that copies only the
+          # index, which left the layers to the next android jobs: their pulls
+          # gave up after 30 s (run 52933443388). As desktop-ci-image.yml
+          # does, ask for each manifest it lists.
+          accept='Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json'
+          repo=http://$mirror:5000/v2/tuhis/gawk-android-ci/manifests
+          index=$(curl -fsS --max-time 60 -H "$accept" "$repo/latest" || true)
+          for digest in $(grep -o 'sha256:[0-9a-f]\{64\}' <<<"$index" | sort -u); do
+            out=$(curl -s -o /dev/null --max-time 600 --retry 3 --retry-all-errors \
+              -w '%{http_code} %{time_total}s' -H "$accept" "$repo/$digest" || true)
+            echo "registry cache: $digest $out"
+          done
 
   # android-container-setup/runner-image.sh says what this makes and why it isn't
   # a Dockerfile. ioio's Flux puts the newest `runner-<timestamp>` tag on the
