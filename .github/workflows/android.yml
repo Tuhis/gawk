@@ -53,9 +53,9 @@
 # with no commit. Forks never have it set.
 #
 # Cargo's and Gradle's downloads are kept on the runners' CephFS volume, except
-# in `release` (its `container:` says why); the same action has the how. These
-# jobs have no actions/cache on purpose: a restore is a download too, and the
-# repository's cache is full.
+# in `release` (its `container:` says why) and `rust` (its steps say why); the
+# same action has the how. These jobs have no actions/cache on purpose: a
+# restore is a download too, and the repository's cache is full.
 name: android
 
 # A path added to these lists goes into the `changes` job's pattern too, unless
@@ -81,6 +81,7 @@ on:
       - ".github/workflows/android.yml"
       - ".github/actions/android-container-setup/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/scripts/android-apk*.sh"
   pull_request:
     paths:
@@ -101,6 +102,7 @@ on:
       - ".github/workflows/android.yml"
       - ".github/actions/android-container-setup/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/scripts/android-apk*.sh"
   workflow_dispatch:
 
@@ -158,7 +160,7 @@ jobs:
             # Relay-only means the diff touches the relay and nothing the app
             # is built from. Anything unexpected runs everything.
             if grep -qE '^gawk-server/' <<<"$changed" && ! grep -qE \
-              '^(gawk-android/|gawk-rust-core/|gawk-server/wire/|assets/icon/|gawk-app/src/styles/global\.css$|gawk-broadcast-desktop/crates/ui/main\.slint$|tools/licenses/|release-please-config\.json$|\.github/workflows/android\.yml$|\.github/actions/(android-container-setup|rust-shared-cache)/|\.github/scripts/android-apk)' \
+              '^(gawk-android/|gawk-rust-core/|gawk-server/wire/|assets/icon/|gawk-app/src/styles/global\.css$|gawk-broadcast-desktop/crates/ui/main\.slint$|tools/licenses/|release-please-config\.json$|\.github/workflows/android\.yml$|\.github/actions/(android-container-setup|rust-shared-cache|download-cache)/|\.github/scripts/android-apk)' \
               <<<"$changed"; then
               app=false
             fi
@@ -226,10 +228,18 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # This job holds the sccache password, so it runs nothing from the shared
+      # volume: `shared-downloads` is off, and download-cache checks every crate
+      # it takes from there against the lock files.
       - uses: ./.github/actions/android-container-setup
+        with:
+          shared-downloads: "false"
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-android/rust/Cargo.lock gawk-rust-core/Cargo.lock
       # The desktop jobs' sccache: nearly all of the compile time is
       # third-party crates. Never in `release`: it holds the signing key, and
-      # any pull request's job can write to this cache.
+      # any same-repository pull request's job can write to this cache.
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -298,9 +308,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/android-container-setup
-      - uses: ./.github/actions/rust-shared-cache
-        with:
-          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+      # No sccache here: Gradle and what it runs come from the shared volume,
+      # which a fork's job can write, so this job gets no password.
 
       # docs/99 D19: Theme.kt copies gawk-app's and the desktop's tokens. The
       # second half proves the check can fail.
@@ -383,9 +392,6 @@ jobs:
       - name: Save the Gradle downloads for the next jobs
         if: needs.changes.outputs.app == 'true'
         run: bash ../.github/actions/android-container-setup/save-gradle.sh
-      - name: sccache stats
-        if: always() && env.RUSTC_WRAPPER != ''
-        run: '"$RUSTC_WRAPPER" --show-stats'
 
   emulator:
     # The APK is the gradle job's (both ABIs): Gradle on the hosted image
