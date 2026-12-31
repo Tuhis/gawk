@@ -22,6 +22,7 @@ class Repo:
         self.runs = {wf: [] for wf in mg.WORKFLOWS}
         self.jobs = {}
         self.calls = []
+        self.artifacts = {}
 
     def run(self, wf, sha, jobs=(), status="completed", conclusion="success"):
         rid = len(self.jobs) + 1
@@ -39,6 +40,8 @@ class Repo:
         if path.startswith("actions/workflows/"):
             return {"workflow_runs": self.runs[path.split("/")[2]]}
         rid = int(path.split("/")[2])
+        if "/artifacts?" in path:
+            return {"artifacts": [{"name": n} for n in self.artifacts.get(rid, [])]}
         page = int(path.rsplit("page=", 1)[1])
         jobs = self.jobs[rid]
         return {"total_count": len(jobs), "jobs": jobs[(page - 1) * 100 : page * 100]}
@@ -177,6 +180,30 @@ class State(unittest.TestCase):
         r.run("ci.yml", "b", [job("docker (app)")])
         r.run("ci.yml", "a", [job("docker (relay)", "failure")], conclusion="failure")
         self.assertFailed(r, "docker (relay)")
+
+    def pr_passed(self, *pr_jobs, proof=True, newest=()):
+        """b broke `server` and `bridge`; c skipped both, its PR ran pr_jobs."""
+        r = Repo(("d", "docs: y"), ("c", "fix: y"), ("b", "fix: x"), ("a", REL))
+        r.run("ci.yml", "b", [job("server", "failure"), job("bridge (1.5)", "failure")], conclusion="failure")
+        r.run("ci.yml", "c", [job("changes"), job("server", "skipped"), job("bridge", "skipped")])
+        r.run("ci.yml", "d", [job("changes"), *newest])
+        r.jobs[99] = list(pr_jobs)
+        if proof:
+            r.artifacts[2] = ["tested-tree-x", "passed-in-pr-run-99"]
+        return r
+
+    def test_a_pass_in_the_pr_clears_an_older_failure(self):
+        self.assertGreen(self.pr_passed(job("server"), job("bridge (1.5)"), job("bridge (1.6)")))
+
+    def test_a_pr_that_did_not_pass_the_job_clears_nothing(self):
+        self.assertFailed(self.pr_passed(job("server"), job("bridge (1.5)"), job("bridge (1.6)", "failure")), "bridge")
+        self.assertFailed(self.pr_passed(job("server", "skipped"), job("bridge (1.5)")), "server")
+
+    def test_a_skip_without_the_prs_run_clears_nothing(self):
+        self.assertEqual(len(self.pr_passed(job("server"), job("bridge (1.5)"), proof=False).state()[2]), 2)
+
+    def test_a_failure_newer_than_the_prs_pass_counts(self):
+        self.assertFailed(self.pr_passed(job("server"), job("bridge (1.5)"), newest=[job("server", "failure")]), "server")
 
     def test_every_page_of_jobs_is_read(self):
         jobs = [job(f"j{i}") for i in range(100)] + [job("last", "failure")]

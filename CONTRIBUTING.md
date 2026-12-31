@@ -103,6 +103,12 @@ passed. macOS jobs, the whole iOS workflow among them, don't count: GitHub's
 macOS runners are too scarce to hold a release on. Look at those yourself
 before a release that touches Apple code.
 
+A push to `main` doesn't repeat the `ci.yml` and `ios.yml` jobs its own PR
+passed on exactly the same files (`tools/releasegate/pr_tested.py`), and the
+check counts those passes. If `main` moved after the PR's run, the merged files
+are a combination nobody tested, and every job runs. So does every job `main`
+needs for more than its verdict: coverage badges, release files, images.
+
 Clear a failure with a fix, or by re-running a flaky job on `main`; the check
 re-runs by itself. A failed `changes` job, a run without jobs and a failed
 Android `release` job are cleared only by a re-run, never by a later push. If

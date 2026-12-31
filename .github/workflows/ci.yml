@@ -83,7 +83,15 @@ jobs:
   # is written out below with the reason.
   changes:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      # The jobs this push's PR passed on the same files. Not asked by jobs
+      # main needs for more than a verdict: the coverage ones (badges),
+      # `relay*` (release files), `docker` (its matrix can be wider here) and
+      # `dev-stack-screening` (saves a cache).
+      passed_in_pr: ${{ steps.pr.outputs.jobs || '[]' }}
       server: ${{ steps.filter.outputs.server }}
       app: ${{ steps.filter.outputs.app }}
       telemetry: ${{ steps.filter.outputs.telemetry }}
@@ -129,6 +137,11 @@ jobs:
           # (2026-12-31). git downloads the few that rename detection reads.
           fetch-depth: 0
           filter: blob:none
+      - uses: ./.github/actions/pr-tested
+        id: pr
+        with:
+          workflow: ci.yml
+          token: ${{ github.token }}
       # The filter below is only as right as the base it diffs against.
       - name: Test the diff base
         run: ./.github/scripts/diff-base_test.sh
@@ -560,7 +573,7 @@ jobs:
 
   server:
     needs: changes
-    if: needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.server == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'server')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     # A bound, not a budget: the p90 is ~10 min. The shared Go cache sits on
     # CephFS, whose kernel client on these nodes can hang a reader outright
@@ -905,7 +918,7 @@ jobs:
   # impossible to ignore.
   admin:
     needs: changes
-    if: needs.changes.outputs.admin == 'true'
+    if: needs.changes.outputs.admin == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'admin')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 30
     services:
@@ -1152,7 +1165,7 @@ jobs:
   # directory passes) so it can land with the chart rather than after it.
   admin-migrations:
     needs: changes
-    if: needs.changes.outputs.admin == 'true'
+    if: needs.changes.outputs.admin == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'admin-migrations')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -1226,7 +1239,7 @@ jobs:
   # run after that one finds a tag and starts biting with no further work.
   admin-schema-compat:
     needs: changes
-    if: needs.changes.outputs.admin == 'true'
+    if: needs.changes.outputs.admin == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'admin-schema-compat')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     services:
       postgres:
@@ -1315,7 +1328,7 @@ jobs:
   # not a `docker` matrix entry: there it would compile ffmpeg a second time.
   sampler:
     needs: changes
-    if: needs.changes.outputs.sampler == 'true'
+    if: needs.changes.outputs.sampler == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'sampler')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     # A bound, not a budget: the ffmpeg compile is the long pole.
     timeout-minutes: 45
@@ -1504,7 +1517,7 @@ jobs:
   # must not share murmur with another package's dead registrations.
   bridge:
     needs: changes
-    if: needs.changes.outputs.bridge == 'true'
+    if: needs.changes.outputs.bridge == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'bridge')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
@@ -1609,7 +1622,7 @@ jobs:
   # -dev-cert, and /readyz answering on the ops port.
   bridge-image:
     needs: changes
-    if: needs.changes.outputs.bridge == 'true'
+    if: needs.changes.outputs.bridge == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'bridge-image')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -1660,7 +1673,7 @@ jobs:
   # `go mod tidy` for this module is checked by the `tidy` job.
   whip-gateway:
     needs: changes
-    if: needs.changes.outputs.whip == 'true'
+    if: needs.changes.outputs.whip == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'whip-gateway')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 30
     defaults:
@@ -1740,7 +1753,7 @@ jobs:
   # so the ports are moved off anything a runner may already hold.
   whip-gateway-image:
     needs: changes
-    if: needs.changes.outputs.whip == 'true'
+    if: needs.changes.outputs.whip == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'whip-gateway-image')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -1793,7 +1806,7 @@ jobs:
   #     which binds a v6only `::` that /readyz must call IPv4-unready (D7).
   mmproxy:
     needs: changes
-    if: needs.changes.outputs.mmproxy == 'true'
+    if: needs.changes.outputs.mmproxy == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'mmproxy')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 25
     strategy:
@@ -1904,7 +1917,7 @@ jobs:
   # runtime is nonroot, and `serve` with NET_RAW only answers /healthz.
   mmproxy-image:
     needs: changes
-    if: needs.changes.outputs.mmproxy == 'true'
+    if: needs.changes.outputs.mmproxy == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'mmproxy-image')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -1951,7 +1964,7 @@ jobs:
   # the job (deploy/k8s/kind-test.sh), so it runs the same on a laptop.
   mmproxy-kind:
     needs: changes
-    if: needs.changes.outputs.mmproxy == 'true'
+    if: needs.changes.outputs.mmproxy == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'mmproxy-kind')
     runs-on: ${{ vars.RUNNER_LABEL_DISK || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -1977,7 +1990,7 @@ jobs:
 
   tidy:
     needs: changes
-    if: needs.changes.outputs.tidy == 'true'
+    if: needs.changes.outputs.tidy == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'tidy')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -2053,7 +2066,7 @@ jobs:
   # time — the allowlist is the property worth checking on every PR.
   licenses:
     needs: changes
-    if: needs.changes.outputs.licenses == 'true'
+    if: needs.changes.outputs.licenses == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'licenses')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -2148,7 +2161,7 @@ jobs:
   # implementation, not two.
   licenses-fresh:
     needs: changes
-    if: needs.changes.outputs.notices == 'true'
+    if: needs.changes.outputs.notices == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'licenses-fresh')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -2187,7 +2200,7 @@ jobs:
 
   helm:
     needs: changes
-    if: needs.changes.outputs.helm == 'true'
+    if: needs.changes.outputs.helm == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'helm')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     env:
       # Every gawk-admin render needs a database connection, because the chart
@@ -3561,7 +3574,7 @@ jobs:
   # macOS, and the one nothing else here would notice.
   dev-stack:
     needs: changes
-    if: needs.changes.outputs.dev_stack == 'true'
+    if: needs.changes.outputs.dev_stack == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'dev-stack')
     # Stays on the DEFAULT pool by owner decision: when the portal lane
     # (docs/41 §4.8) outgrew the runners' RAM-backed /var/lib/docker (ENOSPC
     # on the first run), the fix was sizing the dind tmpfs in the ioio repo's
@@ -4089,7 +4102,7 @@ jobs:
   # only the PRs that can reach the report path (`changes` says which).
   dev-stack-reports:
     needs: changes
-    if: needs.changes.outputs.reports == 'true'
+    if: needs.changes.outputs.reports == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'dev-stack-reports')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     # The stack's image builds and about two minutes of the script, most of
     # it gawk-admin's 15 s pull.
@@ -5533,7 +5546,7 @@ jobs:
   # on-hardware list (docs/76 §11.1).
   relay-windows:
     needs: changes
-    if: needs.changes.outputs.relay_portable == 'true'
+    if: needs.changes.outputs.relay_portable == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'relay-windows')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     env:
       PACKAGES: internal/relaystate internal/lanaddr internal/tlsutil internal/relayconsole internal/poplink internal/popclient cmd/gawk-relay
@@ -5642,7 +5655,7 @@ jobs:
   # directory, LAN detection and the relay itself run before they ship.
   relay-darwin:
     needs: changes
-    if: needs.changes.outputs.relay_portable == 'true'
+    if: needs.changes.outputs.relay_portable == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'relay-darwin')
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -5770,7 +5783,7 @@ jobs:
   # wrong number and then gate every PR against it.
   coverage-tool:
     needs: changes
-    if: needs.changes.outputs.coverage_tool == 'true'
+    if: needs.changes.outputs.coverage_tool == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'coverage-tool')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -5784,7 +5797,7 @@ jobs:
   # a PR can prove it still produces the shape the site reads.
   release-tool:
     needs: changes
-    if: needs.changes.outputs.release_tool == 'true'
+    if: needs.changes.outputs.release_tool == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'release-tool')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -5800,7 +5813,7 @@ jobs:
   # prove each branch of it on every change to it.
   rustcore-tool:
     needs: changes
-    if: needs.changes.outputs.rustcore_tool == 'true'
+    if: needs.changes.outputs.rustcore_tool == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'rustcore-tool')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -5831,7 +5844,7 @@ jobs:
   # so a Go release changing compress/flate is not drift; an edited shape is.
   icon:
     needs: changes
-    if: needs.changes.outputs.icon == 'true'
+    if: needs.changes.outputs.icon == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'icon')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     defaults:
       run:
@@ -5860,7 +5873,7 @@ jobs:
   # in the digest-pinned emsdk image; a hand-edited or stale binary fails.
   rnnoise:
     needs: changes
-    if: needs.changes.outputs.rnnoise == 'true'
+    if: needs.changes.outputs.rnnoise == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'rnnoise')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -5893,7 +5906,7 @@ jobs:
   # gawk_opus.c in the digest-pinned emsdk image, and byte-compared.
   opus:
     needs: changes
-    if: needs.changes.outputs.opus == 'true'
+    if: needs.changes.outputs.opus == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'opus')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -5922,7 +5935,7 @@ jobs:
 
   commonlock-tool:
     needs: changes
-    if: needs.changes.outputs.commonlock_tool == 'true'
+    if: needs.changes.outputs.commonlock_tool == 'true' && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'commonlock-tool')
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     defaults:
       run:

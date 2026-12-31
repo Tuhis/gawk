@@ -27,6 +27,9 @@ wasn't skipped succeed?
   * A failed `changes` job skips every suite behind it. A newer push diffs
     only its own commits, so its `changes` doesn't answer for that either:
     only re-running the failed one does.
+  * A push whose exact files its own PR tested skips the jobs that passed
+    there (pr_tested.py) and leaves an artifact naming the PR's run. Those
+    passes count as this push's own, so they clear an older failure.
   * Jobs that need a macOS job (relay-release, attach-release) are not listed
     until it ends, so they aren't waited for. They publish files and test
     nothing.
@@ -52,6 +55,8 @@ import time
 import urllib.error
 import urllib.request
 from typing import Callable
+
+import pr_tested
 
 # The workflows that test a push to main.
 WORKFLOWS = ("ci.yml", "android.yml", "broadcast-desktop.yml", "rust-core.yml")
@@ -91,23 +96,36 @@ def unfinished(run: dict, jobs_of: Callable[[dict], list[dict]]) -> bool:
     return not left or not all(on_mac(j) for j in left)
 
 
-def judge(runs: list[dict], jobs_of: Callable[[dict], list[dict]]) -> tuple[list[str], list[str]]:
+def judge(
+    runs: list[dict],
+    jobs_of: Callable[[dict], list[dict]],
+    passed_in_pr: Callable[[dict], list[str]] = lambda run: [],
+) -> tuple[list[str], list[str]]:
     """(waiting, failed) for one workflow's runs, newest first."""
     waiting = [f"{r['name']} {r['status']}: {r['html_url']}" for r in runs if unfinished(r, jobs_of)]
     if waiting:
         return waiting, []
     failed: list[str] = []
     decided: set[str] = set()
+    # Jobs whose newest verdict is their PR's, whole matrices included: a
+    # skipped matrix is listed under its bare name.
+    by_pr: set[str] = set()
     for run in runs:
         jobs = jobs_of(run)
         if not jobs:
             failed.append(f"{run['name']} ended as {run['conclusion']} without running a job: {run['html_url']}")
             continue
+        proven = set(passed_in_pr(run)) if any(j["conclusion"] == "skipped" for j in jobs) else set()
+        newly_by_pr: set[str] = set()
         for job in jobs:
             if on_mac(job):
                 continue
             name, verdict = job["name"], job["conclusion"]
+            if verdict == "skipped" and name in proven:
+                newly_by_pr.add(name)
             if verdict == "skipped" or name in NOT_A_TEST:
+                continue
+            if pr_tested.base_name(name) in by_pr and name != PATH_FILTER:
                 continue
             if name in decided and name != PATH_FILTER:
                 continue
@@ -118,6 +136,7 @@ def judge(runs: list[dict], jobs_of: Callable[[dict], list[dict]]) -> tuple[list
             decided.add(name)
             if verdict not in ("success", "neutral"):
                 failed.append(f"{run['name']} / {name}: {verdict}: {job['html_url']}")
+        by_pr |= newly_by_pr
     return [], failed
 
 
@@ -127,23 +146,28 @@ class Main:
     def __init__(self, get: Get):
         self.get = get
         self._jobs: dict[tuple[int, int], list[dict]] = {}
+        self._passed: dict[tuple[int, int], list[str]] = {}
 
     def jobs(self, run: dict) -> list[dict]:
         # A finished attempt's jobs don't change; a re-run is a new attempt.
         key = (run["id"], run["run_attempt"])
         if key in self._jobs:
             return self._jobs[key]
-        found: list[dict] = []
-        page = 1
-        while True:
-            got = self.get(f"actions/runs/{run['id']}/jobs?per_page=100&page={page}")
-            found += got["jobs"]
-            if not got["jobs"] or len(found) >= got["total_count"]:
-                break
-            page += 1
+        found = pr_tested.all_jobs(self.get, run["id"])
         if run["status"] == "completed":
             self._jobs[key] = found
         return found
+
+    def passed_in_pr(self, run: dict) -> list[str]:
+        """The jobs this run's PR passed on the same files, if it says so."""
+        key = (run["id"], run["run_attempt"])
+        if key not in self._passed:
+            jobs: list[str] = []
+            for a in self.get(f"actions/runs/{run['id']}/artifacts?per_page=100")["artifacts"]:
+                if a["name"].startswith(pr_tested.PROOF):
+                    jobs = pr_tested.passed(pr_tested.all_jobs(self.get, int(a["name"][len(pr_tested.PROOF):])))
+            self._passed[key] = jobs
+        return self._passed[key]
 
     def state(self) -> tuple[str, list[str], list[str]]:
         """(main's tip, waiting, failed). Green is both lists empty."""
@@ -157,26 +181,10 @@ class Main:
             runs.sort(key=lambda r: order[r["head_sha"]])
             if wf == EVERY_PUSH and (not runs or runs[0]["head_sha"] != shas[0]):
                 waiting.append(f"{wf} has not started on {shas[0][:8]}")
-            w, f = judge(runs, self.jobs)
+            w, f = judge(runs, self.jobs, self.passed_in_pr)
             waiting += w
             failed += f
         return shas[0], waiting, failed
-
-
-def github(repo: str, token: str) -> Get:
-    def get(path: str) -> object:
-        req = urllib.request.Request(
-            f"https://api.github.com/repos/{repo}/{path}",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)
-
-    return get
 
 
 def wait_for_green(
@@ -246,7 +254,7 @@ def main() -> int:
     p.add_argument("--settle", type=float, default=30)
     a = p.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
-    get = github(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
+    get = pr_tested.github(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
     return wait_for_green(Main(get), timeout=a.timeout, interval=a.interval, settle=a.settle, once=a.once)
 
 
