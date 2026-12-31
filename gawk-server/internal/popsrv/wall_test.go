@@ -8,6 +8,7 @@ package popsrv_test
 import (
 	"context"
 	"encoding/hex"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"io"
@@ -111,7 +112,7 @@ func (w *wallFleet) publish(t *testing.T, query string) *publisher {
 		return p.id != "" && p.token != ""
 	})
 	// What W3-uplink's reserve-before-announce does at the mint.
-	if r, err := w.res.Reserve(context.Background(), p.id, popName, 40); err != nil || r != popsrv.ReserveOK {
+	if r, err := w.res.Reserve(context.Background(), p.id, popName, 40); err != nil || r != poplink.ReservedOK {
 		t.Fatalf("reserve %s: %v %v", p.id, r, err)
 	}
 	return p

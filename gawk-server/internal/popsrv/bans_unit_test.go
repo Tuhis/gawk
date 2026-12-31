@@ -299,10 +299,10 @@ func TestAPassedEndDateReleasesTheReservations(t *testing.T) {
 	end := metav1.NewTime(time.Now().Add(150 * time.Millisecond))
 	src.pops[popName] = &pops.Pop{ObjectMeta: metav1.ObjectMeta{Name: popName, UID: types.UID("u")}, Spec: pops.PopSpec{NotAfter: &end}}
 	res := NewMemReservations()
-	if r, _ := res.Reserve(context.Background(), "ABC234", popName, 0); r != ReserveOK {
+	if r, _ := res.Reserve(context.Background(), "ABC234", popName, 0); r != poplink.ReservedOK {
 		t.Fatal(r)
 	}
-	if r, _ := res.Reserve(context.Background(), "ABC235", "other", 0); r != ReserveOK {
+	if r, _ := res.Reserve(context.Background(), "ABC235", "other", 0); r != poplink.ReservedOK {
 		t.Fatal(r)
 	}
 	New(t.Context(), Options{Source: src, Reservations: res, BanSweep: 50 * time.Millisecond})

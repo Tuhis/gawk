@@ -19,6 +19,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 )
 
 // R74 PP8 (docs/76 item 14): the Reservations a link-home pod drives, over
@@ -123,18 +124,18 @@ func reserve(t *testing.T, r Reservations, id, pop string, limit int, want strin
 
 func TestReservationsReserveConflictAndLimit(t *testing.T) {
 	eachReservations(t, func(t *testing.T, f reservationsFixture) {
-		reserve(t, f.res, "K7XQ2M", "lan-party", 2, ReserveOK)
+		reserve(t, f.res, "K7XQ2M", "lan-party", 2, poplink.ReservedOK)
 		// The same ID again is ok for this PoP (a relink re-reserves what
 		// it holds, at its limit too) and a collision for another.
-		reserve(t, f.res, "K7XQ2M", "lan-party", 2, ReserveOK)
-		reserve(t, f.res, "K7XQ2M", "attic", 2, ReserveConflict)
-		reserve(t, f.res, "ABC234", "lan-party", 2, ReserveOK)
-		reserve(t, f.res, "K7XQ2M", "lan-party", 2, ReserveOK)
+		reserve(t, f.res, "K7XQ2M", "lan-party", 2, poplink.ReservedOK)
+		reserve(t, f.res, "K7XQ2M", "attic", 2, poplink.ReservedConflict)
+		reserve(t, f.res, "ABC234", "lan-party", 2, poplink.ReservedOK)
+		reserve(t, f.res, "K7XQ2M", "lan-party", 2, poplink.ReservedOK)
 		// The PoP's own limit binds on its count, not on anyone else's.
-		reserve(t, f.res, "DEF567", "lan-party", 2, ReserveLimit)
-		reserve(t, f.res, "DEF567", "attic", 2, ReserveOK)
+		reserve(t, f.res, "DEF567", "lan-party", 2, poplink.ReservedLimit)
+		reserve(t, f.res, "DEF567", "attic", 2, poplink.ReservedOK)
 		// 0 is unlimited.
-		reserve(t, f.res, "GHJ789", "lan-party", 0, ReserveOK)
+		reserve(t, f.res, "GHJ789", "lan-party", 0, poplink.ReservedOK)
 
 		f.settle(t, func() bool {
 			return slices.Equal(f.res.List("lan-party"), []string{"ABC234", "GHJ789", "K7XQ2M"})
@@ -150,9 +151,9 @@ func TestReservationsReleaseAndReleaseAll(t *testing.T) {
 	eachReservations(t, func(t *testing.T, f reservationsFixture) {
 		ctx := context.Background()
 		for _, id := range []string{"K7XQ2M", "ABC234", "GHJ789"} {
-			reserve(t, f.res, id, "lan-party", 0, ReserveOK)
+			reserve(t, f.res, id, "lan-party", 0, poplink.ReservedOK)
 		}
-		reserve(t, f.res, "DEF567", "attic", 0, ReserveOK)
+		reserve(t, f.res, "DEF567", "attic", 0, poplink.ReservedOK)
 
 		// Another PoP cannot release it; a missing one is a no-op.
 		if err := f.res.Release(ctx, "DEF567", "lan-party"); !errors.Is(err, cluster.ErrReserved) {
@@ -173,7 +174,7 @@ func TestReservationsReleaseAndReleaseAll(t *testing.T) {
 		f.settle(t, func() bool { return len(f.res.List("lan-party")) == 0 }, "lan-party emptied")
 		f.settle(t, func() bool { pop, ok := f.res.Owner("DEF567"); return ok && pop == "attic" }, "attic's reservation kept")
 		// The freed IDs are reservable again.
-		reserve(t, f.res, "ABC234", "attic", 0, ReserveOK)
+		reserve(t, f.res, "ABC234", "attic", 0, poplink.ReservedOK)
 	})
 }
 
@@ -183,8 +184,8 @@ func TestReservationsReleaseAndReleaseAll(t *testing.T) {
 func TestClusterReservationsRenewAll(t *testing.T) {
 	f := newClusterFixture(t)
 	ctx := context.Background()
-	reserve(t, f.res, "K7XQ2M", "lan-party", 0, ReserveOK)
-	reserve(t, f.res, "DEF567", "attic", 0, ReserveOK)
+	reserve(t, f.res, "K7XQ2M", "lan-party", 0, poplink.ReservedOK)
+	reserve(t, f.res, "DEF567", "attic", 0, poplink.ReservedOK)
 	renewTime := func(id string) time.Time {
 		l, err := f.cs.CoordinationV1().Leases("gawk").Get(ctx, "gawk-bc-"+strings.ToLower(id), metav1.GetOptions{})
 		if err != nil {
@@ -231,17 +232,17 @@ func TestClusterReReserveOfAPoPsOwnIDIsOKWithoutTheCache(t *testing.T) {
 	res := unsyncedClusterReservations(t, cs)
 	ctx := context.Background()
 	for _, id := range []string{"K7XQ2M", "M3PQ7R"} {
-		if got, err := res.Reserve(ctx, id, "lan-party", 2); err != nil || got != ReserveOK {
+		if got, err := res.Reserve(ctx, id, "lan-party", 2); err != nil || got != poplink.ReservedOK {
 			t.Fatalf("Reserve(%s) = %q, %v", id, got, err)
 		}
 	}
 	if _, ok := res.Owner("K7XQ2M"); ok {
 		t.Fatal("the fixture's cache is synced; the test needs a miss")
 	}
-	if got, err := res.Reserve(ctx, "K7XQ2M", "lan-party", 2); err != nil || got != ReserveOK {
+	if got, err := res.Reserve(ctx, "K7XQ2M", "lan-party", 2); err != nil || got != poplink.ReservedOK {
 		t.Fatalf("re-Reserve of its own ID at the limit = %q, %v; want ok", got, err)
 	}
-	if got, err := res.Reserve(ctx, "K7XQ2M", "other-pop", 2); err != nil || got != ReserveConflict {
+	if got, err := res.Reserve(ctx, "K7XQ2M", "other-pop", 2); err != nil || got != poplink.ReservedConflict {
 		t.Fatalf("another PoP's Reserve of it = %q, %v; want conflict", got, err)
 	}
 }
@@ -267,7 +268,7 @@ func TestClusterReserveHoldsTheLimitUnderConcurrentMints(t *testing.T) {
 			if err != nil {
 				t.Errorf("Reserve(%s): %v", id, err)
 			}
-			if got == ReserveOK {
+			if got == poplink.ReservedOK {
 				mu.Lock()
 				ok++
 				mu.Unlock()

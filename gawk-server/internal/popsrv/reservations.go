@@ -8,19 +8,7 @@ import (
 	"sync"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
-)
-
-// Reserve results (docs/76 item 14): the PoP's reserve record is answered
-// with one of these.
-const (
-	// ReserveOK: the ID is now this PoP's reservation.
-	ReserveOK = "ok"
-	// ReserveConflict: the ID is taken (a home broadcast or any PoP's
-	// reservation); the PoP keeps the broadcast local-only.
-	ReserveConflict = "conflict"
-	// ReserveLimit: the PoP is at its spec.limits.maxBroadcasts; the
-	// broadcast stays party-only.
-	ReserveLimit = "limit"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 )
 
 // Reservations is the home fleet's record of which broadcast IDs belong to
@@ -28,11 +16,12 @@ const (
 // behalf; every pod reads it — the mint's IDReserved through Owner, and the
 // subscribe miss through the cluster Lease itself.
 type Reservations interface {
-	// Reserve makes id pop's reservation unless it is taken (ReserveConflict)
-	// or pop already holds limit reservations (ReserveLimit; limit <= 0 is
-	// unlimited). An ID that already is pop's reservation is ReserveOK, at
-	// the limit too: a relink re-reserves what the PoP holds. err is only
-	// for a failure to decide.
+	// Reserve makes id pop's reservation, answering a poplink.Reserved*
+	// result, unless it is taken (ReservedConflict) or pop already holds
+	// limit reservations (ReservedLimit; limit <= 0 is unlimited). An ID
+	// that already is pop's reservation is ReservedOK, at the limit too: a
+	// relink re-reserves what the PoP holds. err is only for a failure to
+	// decide.
 	Reserve(ctx context.Context, id, pop string, limit int) (result string, err error)
 	// Release ends one reservation (the PoP ended the broadcast). Missing is
 	// a no-op; another PoP's is cluster.ErrReserved and is kept.
@@ -85,18 +74,18 @@ func (r *clusterReservations) Reserve(ctx context.Context, id, pop string, limit
 			return "", err
 		}
 		if n >= limit {
-			return ReserveLimit, nil
+			return poplink.ReservedLimit, nil
 		}
 	}
 	switch err := r.c.Reserve(ctx, id, pop); {
 	case err == nil:
-		return ReserveOK, nil
+		return poplink.ReservedOK, nil
 	case errors.Is(err, cluster.ErrConflict):
 		// Created in between: ok only if it is this PoP's.
 		if result, decided, err := r.existing(ctx, id, pop); err != nil || decided {
 			return result, err
 		}
-		return ReserveConflict, nil
+		return poplink.ReservedConflict, nil
 	default:
 		return "", err
 	}
@@ -113,9 +102,9 @@ func (r *clusterReservations) existing(ctx context.Context, id, pop string) (res
 	case err != nil:
 		return "", false, err
 	case o.Pop == pop:
-		return ReserveOK, true, nil
+		return poplink.ReservedOK, true, nil
 	}
-	return ReserveConflict, true, nil
+	return poplink.ReservedConflict, true, nil
 }
 
 func (r *clusterReservations) Release(ctx context.Context, id, pop string) error {
@@ -172,15 +161,15 @@ func (r *memReservations) Reserve(_ context.Context, id, pop string, limit int) 
 	defer r.mu.Unlock()
 	if owner, taken := r.owner[id]; taken {
 		if owner == pop {
-			return ReserveOK, nil
+			return poplink.ReservedOK, nil
 		}
-		return ReserveConflict, nil
+		return poplink.ReservedConflict, nil
 	}
 	if limit > 0 && r.countLocked(pop) >= limit {
-		return ReserveLimit, nil
+		return poplink.ReservedLimit, nil
 	}
 	r.owner[id] = pop
-	return ReserveOK, nil
+	return poplink.ReservedOK, nil
 }
 
 func (r *memReservations) countLocked(pop string) int {
