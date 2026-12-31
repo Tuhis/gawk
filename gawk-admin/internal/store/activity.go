@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -172,12 +173,7 @@ func (s *Store) AppendBusEvent(ctx context.Context, e Event, source string, conf
 }
 
 func isWebhookEventType(t string) bool {
-	for _, known := range WebhookEventTypes() {
-		if known == t {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(WebhookEventTypes(), t)
 }
 
 // PruneActivityEvents deletes activity rows older than the cutoff and returns

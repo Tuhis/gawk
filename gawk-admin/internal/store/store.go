@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -254,12 +255,7 @@ func WebhookEventTypes() []string {
 // a `type` filter value with it, so an unknown name is a 400 rather than a
 // silently empty page.
 func IsEventType(t string) bool {
-	for _, known := range FeedEventTypes() {
-		if known == t {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(FeedEventTypes(), t)
 }
 
 // The payload keys a delivery is built from.
