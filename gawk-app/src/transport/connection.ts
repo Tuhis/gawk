@@ -3,6 +3,7 @@
 // and a write chain that serializes datagram sends.
 
 import { concatChunks } from '../lib/bytes';
+import { normalizeCertHashes } from '../lib/certHashes';
 import { log } from '../lib/logger';
 import {
   CARRIER_PROLOGUE_SIZE,
@@ -100,11 +101,7 @@ export function webTransportInit(opts: ConnectOptions = {}): WebTransportOptions
     requireUnreliable: true,
     congestionControl: 'low-latency',
   };
-  const hashes: string[] = [];
-  for (const h of [...(opts.certHashHex ?? '').split(','), ...(opts.certHashes ?? [])]) {
-    const clean = h.trim().toLowerCase();
-    if (clean !== '' && !hashes.includes(clean)) hashes.push(clean);
-  }
+  const hashes = normalizeCertHashes([...(opts.certHashHex ?? '').split(','), ...(opts.certHashes ?? [])]);
   if (hashes.length > 0) {
     // The browser accepts the session if the presented certificate matches
     // ANY listed hash.

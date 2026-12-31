@@ -5,6 +5,8 @@
 // The shipped default (public/config.js) is empty, so dev + un-configured
 // installs fall back to the defaults below.
 
+import { normalizeCertHashes } from './lib/certHashes';
+
 export interface GawkRuntimeConfig {
   // Where this deployment's relay lives, e.g. "https://relay.example.com:4433".
   // Unset falls back to transportStore's origin-derived default, which keeps
@@ -224,14 +226,7 @@ export function getDevCertHashHex(): string {
 // lowercased, junk entries dropped; [] when unset. Not dev-gated.
 export function getRelayCertHashes(): string[] {
   const v = getRuntimeConfig().relayCertHashes;
-  if (!Array.isArray(v)) return [];
-  const out: string[] = [];
-  for (const h of v) {
-    if (typeof h !== 'string') continue;
-    const clean = h.trim().toLowerCase();
-    if (clean !== '' && !out.includes(clean)) out.push(clean);
-  }
-  return out;
+  return Array.isArray(v) ? normalizeCertHashes(v) : [];
 }
 
 export const DEFAULT_DVR_BUFFER_MS = 3000;
