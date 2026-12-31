@@ -206,30 +206,9 @@ pub(super) fn base_stat_rows(
                 "n/a (relay predates R18)".into()
             },
         ),
-        row(
-            "Encoder",
-            if st.encoder.is_empty() {
-                "—".into()
-            } else {
-                st.encoder.clone()
-            },
-        ),
-        row(
-            "Capture path",
-            if st.capture_path.is_empty() {
-                "—".into()
-            } else {
-                st.capture_path.clone()
-            },
-        ),
-        row(
-            "Codec",
-            if st.codec.is_empty() {
-                "—".into()
-            } else {
-                st.codec.clone()
-            },
-        ),
+        row("Encoder", or_dash(&st.encoder)),
+        row("Capture path", or_dash(&st.capture_path)),
+        row("Codec", or_dash(&st.codec)),
         row(
             "Rung",
             format!(
