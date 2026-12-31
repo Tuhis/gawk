@@ -24,6 +24,7 @@ on:
       - ".github/actions/linux-container-setup/**"
       - "gawk-rust-core/rust-toolchain.toml"
       - ".github/workflows/desktop-ci-image.yml"
+      - ".github/scripts/publish-ci-image.sh"
   # Build without pushing, so a broken Dockerfile is a red PR rather than a
   # red main.
   pull_request:
@@ -31,6 +32,7 @@ on:
       - ".github/actions/linux-container-setup/**"
       - "gawk-rust-core/rust-toolchain.toml"
       - ".github/workflows/desktop-ci-image.yml"
+      - ".github/scripts/publish-ci-image.sh"
   # Weekly, for the Ubuntu point updates the per-job `apt-get install` used to
   # pick up for free. Nothing breaks without it; the image just ages.
   schedule:
@@ -80,6 +82,7 @@ jobs:
           --build-arg EXPECT=${{ matrix.ubuntu }}
           -f .github/actions/linux-container-setup/Dockerfile .
       - uses: docker/build-push-action@v7
+        id: build
         with:
           context: .
           file: .github/actions/linux-container-setup/Dockerfile
@@ -94,9 +97,14 @@ jobs:
           # `force-compression` re-compresses the ubuntu base layer too.
           target: ci
           outputs: type=image,push=${{ env.PUSH }},oci-mediatypes=true,compression=zstd,compression-level=6,force-compression=true
-          tags: |
-            ghcr.io/tuhis/gawk-desktop-ci:latest${{ matrix.suffix }}
-            ghcr.io/tuhis/gawk-desktop-ci:${{ github.sha }}${{ matrix.suffix }}
+          # Not `latest`: the next step moves it.
+          tags: ghcr.io/tuhis/gawk-desktop-ci:${{ github.sha }}${{ matrix.suffix }}
+      - name: Copy it into the registry cache, then move `latest`
+        if: env.PUSH == 'true'
+        run: .github/scripts/publish-ci-image.sh tuhis/gawk-desktop-ci "$DIGEST" "latest$SUFFIX"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SUFFIX: ${{ matrix.suffix }}
       - name: The runner image is Ubuntu 24.04
         if: matrix.ubuntu == '24.04'
         run: >-
@@ -125,32 +133,3 @@ jobs:
           tags: |
             ghcr.io/tuhis/gawk-desktop-ci:runner-latest
             ghcr.io/tuhis/gawk-desktop-ci:runner-${{ steps.stamp.outputs.ts }}
-      # The desktop jobs pull through the in-cluster registry cache (see
-      # broadcast-desktop.yml, "THE LINUX CONTAINER"). zot re-syncs a moved tag
-      # on the first request for it, blocking that request for as long as the
-      # whole image takes to fetch — so make this job that first request,
-      # instead of the next desktop job. Advisory: the hourly warmer in ioio
-      # would get there anyway, and outside the cluster the host does not
-      # resolve.
-      - name: Warm the in-cluster registry cache
-        if: env.PUSH == 'true'
-        env:
-          TAG: latest${{ matrix.suffix }}
-        run: |
-          mirror=registry-cache.actions-runners.svc.cluster.local
-          if ! getent hosts "$mirror" >/dev/null; then
-            echo "No in-cluster registry cache here; nothing to warm."
-            exit 0
-          fi
-          # The tag names an index, and asking zot for that copies only the
-          # index. The layers come with the manifests it lists, so ask for each.
-          # zot closed a request that took 75 s to copy the image (2026-12-30)
-          # but finished the copy: hence the retry.
-          accept='Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json'
-          repo=http://$mirror:5000/v2/tuhis/gawk-desktop-ci/manifests
-          index=$(curl -fsS --max-time 60 -H "$accept" "$repo/$TAG" || true)
-          for digest in $(grep -o 'sha256:[0-9a-f]\{64\}' <<<"$index" | sort -u); do
-            out=$(curl -s -o /dev/null --max-time 600 --retry 3 --retry-all-errors \
-              -w '%{http_code} %{time_total}s' -H "$accept" "$repo/$digest" || true)
-            echo "registry cache: $digest $out"
-          done
