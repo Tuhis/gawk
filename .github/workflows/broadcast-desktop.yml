@@ -983,7 +983,10 @@ jobs:
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      image: ${{ !vars.RUNNER_LABEL_DESKTOP && (vars.DESKTOP_CI_IMAGE || 'ghcr.io/tuhis/gawk-desktop-ci:latest') || '' }}
+      # Outside a pull request this job builds what is released, so it never
+      # takes DESKTOP_CI_IMAGE: that is a tag in a registry cache any CI job
+      # can write to.
+      image: ${{ !vars.RUNNER_LABEL_DESKTOP && (github.event_name == 'pull_request' && vars.DESKTOP_CI_IMAGE || 'ghcr.io/tuhis/gawk-desktop-ci:latest') || '' }}
     outputs:
       sha: ${{ steps.source.outputs.sha }}
     defaults:

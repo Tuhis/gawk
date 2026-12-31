@@ -33,7 +33,14 @@ ARG IMAGE=ci
 # `test-ubuntu-26` (tags `latest-26.04`, `<sha>-26.04`), which tests on that
 # release and ships nothing. An argument, not a second stage, so the two
 # cannot drift apart.
-FROM ubuntu:${UBUNTU} AS ci
+#
+# The bases are stages of their own so that each can name a digest: the build
+# takes them through a registry cache any CI job can write to
+# (.github/actions/setup-buildx). Only the one UBUNTU names is pulled.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS ubuntu-24.04
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ubuntu-26.04
+
+FROM ubuntu-${UBUNTU} AS ci
 
 ARG UBUNTU
 LABEL org.opencontainers.image.source="https://github.com/Tuhis/gawk"
@@ -102,7 +109,7 @@ RUN bash /tmp/install-toolchain.sh /tmp/toolchain \
 # downloaded it into the pod's RAM on every run; the job skips that step when
 # this copy is on PATH. A newer patch than go.mod names is fine, and for a
 # newer minor GOTOOLCHAIN=auto downloads what go.mod asks for.
-COPY --from=golang:1.27-trixie /usr/local/go /usr/local/go
+COPY --from=golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 /usr/local/go /usr/local/go
 RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
     && go version
 
