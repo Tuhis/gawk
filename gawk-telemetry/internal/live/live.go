@@ -555,7 +555,6 @@ func (s *sessionState) foldUplinkLocked(samples []ingest.Sample) {
 	}
 }
 
-// ObserveRelay folds a scrape round into the projection.
 // relaySessionLocked finds or creates the session a relay observation names,
 // marked with the observation's issuer. Caller holds p.mu.
 func (p *Projection) relaySessionLocked(b *broadcastState, o relayscrape.Observation, role string) *sessionState {
@@ -578,6 +577,7 @@ func (p *Projection) relaySessionLocked(b *broadcastState, o relayscrape.Observa
 	return s
 }
 
+// ObserveRelay folds a scrape round into the projection.
 func (p *Projection) ObserveRelay(r relayscrape.Round) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -635,44 +635,16 @@ func (p *Projection) ObserveRelay(r relayscrape.Round) {
 			if o.SessionID == "" {
 				continue
 			}
-			s, ok := b.sessions[o.SessionID]
-			if !ok {
-				s = &sessionState{
-					view: SessionView{
-						SessionID: o.SessionID, BroadcastKey: o.BroadcastKey, Role: "broadcaster",
-					},
-					clientFacts: map[string]float64{},
-					relayFacts:  map[string]float64{},
-					textFacts:   map[string]string{},
-				}
-				b.sessions[o.SessionID] = s
-			}
+			s := p.relaySessionLocked(b, o, "broadcaster")
 			s.lastRelay = now
 		case "subscriber":
 			if o.Subscriber == nil || o.SessionID == "" {
 				continue
 			}
-			s, ok := b.sessions[o.SessionID]
-			if !ok {
-				// The relay sees a subscriber the client side never reported.
-				// That is a REAL state (an old client, a blocked endpoint) and
-				// must render as `unknown`, never be dropped on the floor.
-				s = &sessionState{
-					view: SessionView{
-						SessionID: o.SessionID, BroadcastKey: o.BroadcastKey, Role: "viewer",
-					},
-					clientFacts: map[string]float64{},
-					relayFacts:  map[string]float64{},
-					textFacts:   map[string]string{},
-				}
-				b.sessions[o.SessionID] = s
-			}
-			if issuer != "" {
-				s.view.Issuer = issuer
-				if o.PopName != "" {
-					s.view.Pop = o.PopName
-				}
-			}
+			// The relay can see a subscriber the client side never reported.
+			// That is a REAL state (an old client, a blocked endpoint) and
+			// must render as `unknown`, never be dropped on the floor.
+			s := p.relaySessionLocked(b, o, "viewer")
 			sub := o.Subscriber
 			s.lastRelay = now
 			// The CURRENT key, cleared too: the token is minted per connection
