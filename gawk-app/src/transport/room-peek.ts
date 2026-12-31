@@ -19,6 +19,7 @@
 // slot on the relay.
 
 import { log } from '../lib/logger';
+import { pageHidden } from '../lib/visibility';
 import { dialWebTransport, webTransportInit } from './connection';
 import { RoomRecordReader, TYPE_ROOM_PEEK, parseRoomPeek, type RoomPeek } from './wire';
 
@@ -48,10 +49,6 @@ export const PEEK_FIRST_RECORD_TIMEOUT_MS = 5_000;
 // The waits before each new look after a peek that had shown something was
 // lost; past the last one the peek is unavailable.
 export const PEEK_REDIAL_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
-
-function pageHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-}
 
 export class RoomPeekSession {
   private readonly opts: RoomPeekOptions;

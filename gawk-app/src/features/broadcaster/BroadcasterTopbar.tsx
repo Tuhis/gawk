@@ -4,7 +4,7 @@ import { AudienceChip, CodeChip, LiveBadge, RoomCountChip } from '../../ui/Chips
 import { CloseIcon, PeopleIcon, PlusIcon } from '../../ui/Icons';
 import type { BroadcastStats } from '../../transport/broadcaster';
 import type { EncoderConfigured } from '../../media/encoder';
-import type { ResolutionSelection } from '../../media/ladder';
+import { resolutionLabel, type ResolutionSelection } from '../../media/ladder';
 import { fmt } from '../../lib/format';
 import type { ReactNode } from 'react';
 import { useCompact } from '../../lib/useMediaMatch';
@@ -14,23 +14,18 @@ import { sentQuality, UPLINK_NOTICE_PILL, uplinkNoticeSentence } from './uplinkN
 import type { PendingRoom, RoomChoice } from './useBroadcastRoom';
 import type { Status } from './usePublishSession';
 
-function selectionLabel(selection: ResolutionSelection): string {
-  if (selection === 'auto') return 'auto';
-  return selection === 'native' ? 'native' : `${selection}p`;
-}
-
 function renderAutoBadge(stats: BroadcastStats | null) {
   if (!stats || stats.autoRung == null) return null;
   if (stats.autoAtFloor) {
     return (
       <span className={`${styles.badge} ${styles.warnBadge}`}>
-        Encoder can't keep up even at {selectionLabel(stats.autoRung)}
+        Encoder can't keep up even at {resolutionLabel(stats.autoRung)}
       </span>
     );
   }
   if (stats.autoRung !== 'native') {
     return (
-      <span className={`${styles.badge} ${styles.autoBadge}`}>Auto · {selectionLabel(stats.autoRung)}</span>
+      <span className={`${styles.badge} ${styles.autoBadge}`}>Auto · {resolutionLabel(stats.autoRung)}</span>
     );
   }
   return null;
@@ -183,7 +178,7 @@ export function BroadcasterTopbar({
         {renderAutoBadge(stats)}
         {stats?.encoderPressure && (
           <span className={`${styles.badge} ${styles.warnBadge}`}>
-            Encoder can't keep up at {selectionLabel(resolutionSelection)}
+            Encoder can't keep up at {resolutionLabel(resolutionSelection)}
           </span>
         )}
         {/* docs/75 RU9: frames the upload cannot carry are being dropped.
@@ -199,7 +194,7 @@ export function BroadcasterTopbar({
               {UPLINK_NOTICE_PILL}
             </span>
             <span id={uplinkNoteId} role="tooltip" className={styles.uplinkNote}>
-              {uplinkNoticeSentence(selectionLabel(sentQuality(stats, resolutionSelection)))}
+              {uplinkNoticeSentence(resolutionLabel(sentQuality(stats, resolutionSelection)))}
             </span>
           </span>
         )}

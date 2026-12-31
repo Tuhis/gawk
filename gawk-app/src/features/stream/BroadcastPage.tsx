@@ -8,7 +8,7 @@ import { fmt } from '../../lib/format';
 import { SourcePreview } from '../loopback/components/SourcePreview';
 import { BroadcastPipeline, BroadcastStartError, type BroadcastStats } from '../../transport/broadcaster';
 import type { EncoderConfigured } from '../../media/encoder';
-import type { ResolutionSelection } from '../../media/ladder';
+import { resolutionLabel } from '../../media/ladder';
 import { DEFAULT_CAPTURE_CONFIG } from '../../media/types';
 import { deliveryFromStore, useBroadcastSettingsStore } from '../../state/broadcastSettingsStore';
 import { DELIVERY_LABELS } from '../../transport/carrier-sender';
@@ -18,11 +18,6 @@ import { useFlash } from '../../lib/useFlash';
 import { sentQuality, uplinkNoticeSentence } from '../broadcaster/uplinkNotice';
 
 type Status = 'idle' | 'connecting' | 'broadcasting' | 'stopping' | 'error';
-
-function selectionLabel(selection: ResolutionSelection): string {
-  if (selection === 'auto') return 'auto';
-  return selection === 'native' ? 'native' : `${selection}p`;
-}
 
 export function BroadcastPage() {
   const pipelineRef = useRef<BroadcastPipeline | null>(null);
@@ -204,14 +199,14 @@ export function BroadcastPage() {
           ceiling. Recovery is automatic, so no buttons. */}
       {stats?.autoAtFloor ? (
         <div className={styles.warning}>
-          Encoder can&apos;t keep up even at {selectionLabel(stats.autoRung ?? 480)} — try a lower
+          Encoder can&apos;t keep up even at {resolutionLabel(stats.autoRung ?? 480)} — try a lower
           framerate or close other apps.
         </div>
       ) : (
         stats?.autoRung != null &&
         stats.autoRung !== 'native' && (
           <div className={styles.autoNotice}>
-            Auto: sending at {selectionLabel(stats.autoRung)} — encoder couldn&apos;t keep up higher.
+            Auto: sending at {resolutionLabel(stats.autoRung)} — encoder couldn&apos;t keep up higher.
             Recovery is automatic.
           </div>
         )
@@ -220,7 +215,7 @@ export function BroadcastPage() {
       {/* Explicit-mode passive warning (display-only, no actuation). */}
       {stats?.encoderPressure && (
         <div className={styles.warning}>
-          Encoder can&apos;t keep up at {selectionLabel(resolutionSelection)} — frames are being
+          Encoder can&apos;t keep up at {resolutionLabel(resolutionSelection)} — frames are being
           dropped. Consider auto or a lower rung.
         </div>
       )}
@@ -228,7 +223,7 @@ export function BroadcastPage() {
       {/* docs/75 RU9: the upload is dropping frames it cannot carry. */}
       {stats?.uplinkWarning && (
         <div className={styles.warning}>
-          {uplinkNoticeSentence(selectionLabel(sentQuality(stats, resolutionSelection)))}
+          {uplinkNoticeSentence(resolutionLabel(sentQuality(stats, resolutionSelection)))}
         </div>
       )}
 
@@ -257,8 +252,8 @@ export function BroadcastPage() {
             stats?.autoRung == null
               ? '—'
               : stats.autoAtFloor
-                ? `${selectionLabel(stats.autoRung)} (at floor)`
-                : selectionLabel(stats.autoRung),
+                ? `${resolutionLabel(stats.autoRung)} (at floor)`
+                : resolutionLabel(stats.autoRung),
           ],
           ['Auto steps (down/up)', stats ? `${stats.autoStepDowns} / ${stats.autoStepUps}` : '—'],
           ['Datagrams sent', String(stats?.datagramsSent ?? '—')],

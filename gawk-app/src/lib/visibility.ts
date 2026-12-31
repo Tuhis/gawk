@@ -54,6 +54,11 @@ function ensureStarted(): void {
   document.addEventListener('visibilitychange', onVisibilityChange);
 }
 
+/** Whether the page is hidden right now; false where there is no page. */
+export function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
 /**
  * Read the current visibility state. Safe to call on every stats tick.
  *

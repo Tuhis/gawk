@@ -11,13 +11,10 @@
 // the browser: Chrome stretches 2 s to 3 s, and no further (docs/102
 // §8.1).
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { pageHidden } from '../../lib/visibility';
 import { readWhipStatus, type StatusRead } from './status';
 
 export const POLL_INTERVAL_MS = 2000;
-
-function tabHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-}
 
 export function useWhipStatus(
   statusUrl: string,
@@ -45,7 +42,7 @@ export function useWhipStatus(
       ctrl?.abort();
       ctrl = null;
     };
-    const hidden = () => !whileHidden && tabHidden();
+    const hidden = () => !whileHidden && pageHidden();
     const schedule = () => {
       if (cancelled || timer !== null || hidden()) return;
       timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
@@ -63,7 +60,7 @@ export function useWhipStatus(
       schedule();
     };
     const onVisibility = () => {
-      if (!tabHidden()) void poll();
+      if (!pageHidden()) void poll();
       else if (!whileHidden) stop();
     };
 

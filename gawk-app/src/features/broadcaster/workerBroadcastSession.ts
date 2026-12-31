@@ -31,6 +31,7 @@ import type {
 import { DEFAULT_DELIVERY, type Delivery } from '../../transport/carrier-sender';
 import type { ConnectOptions } from '../../transport/connection';
 import { log } from '../../lib/logger';
+import { pageHidden } from '../../lib/visibility';
 
 // How long to wait for the worker's boot handshake before falling back.
 const BOOT_TIMEOUT_MS = 2000;
@@ -58,10 +59,6 @@ export interface WorkerLivenessOptions {
   // fresh window once the page is visible, so a dead worker in a background
   // tab is caught within WORKER_SILENCE_MS of the broadcaster coming back.
   isHidden?: () => boolean;
-}
-
-function documentHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
 }
 
 // The slice of Worker the session touches, injectable for tests.
@@ -125,7 +122,7 @@ export class WorkerBroadcastSession implements BroadcastSessionLike {
     this.cb = callbacks;
     this.broadcastId = broadcastId;
     this.acquire = acquire;
-    this.isHidden = liveness.isHidden ?? documentHidden;
+    this.isHidden = liveness.isHidden ?? pageHidden;
     worker.onmessage = (e: MessageEvent) => this.onMessage(e.data as BroadcastWorkerOutbound);
     // Replaces waitForBoot's handler, whose post-boot resolve is a no-op.
     worker.onerror = (e: ErrorEvent) => this.onWorkerError(e);

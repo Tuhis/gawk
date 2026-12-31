@@ -16,6 +16,12 @@ export const FRAMERATE_RUNGS: readonly FramerateRung[] = ['native', 60, 30, 5];
 export type ResolutionSelection = 'auto' | ResolutionRung;
 export const RESOLUTION_SELECTIONS: readonly ResolutionSelection[] = ['auto', ...RESOLUTION_RUNGS];
 
+// As shown to people: "auto", "native", "1080p".
+export function resolutionLabel(selection: ResolutionSelection): string {
+  if (selection === 'auto') return 'auto';
+  return selection === 'native' ? 'native' : `${selection}p`;
+}
+
 // The framerate axis has the same shape. 'auto' resolves at probe time
 // (framerate-first, resolveAutoFps below) and never runtime-steps — auto
 // stepping is resolution-only.
