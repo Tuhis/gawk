@@ -340,10 +340,7 @@ func (a *API) renderPop(obj kube.PopObject, live *relayscan.PopAggregate, detail
 		if live != nil {
 			for _, b := range live.Broadcasts {
 				row := popBroadcastJSON{ID: b.ID, Label: b.Label, PublisherLanAddr: b.PublisherLanAddr,
-					LocalViewers: b.LocalViewers, OutsideViewers: b.OutsideViewers, Forwarded: b.Forwarded, Wall: b.Wall}
-				if base := a.opts.Config.AppBaseURL; base != "" {
-					row.Links = &watchLinkJSON{Watch: base + "/#/view/" + b.ID}
-				}
+					LocalViewers: b.LocalViewers, OutsideViewers: b.OutsideViewers, Forwarded: b.Forwarded, Wall: b.Wall, Links: a.watchLink(b.ID)}
 				bs = append(bs, row)
 			}
 			for _, h := range live.Health {

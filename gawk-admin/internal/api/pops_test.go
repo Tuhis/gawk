@@ -456,7 +456,7 @@ func TestListAndDetailMergeTheLiveView(t *testing.T) {
 	e.fleet.set(relayscan.Snapshot{Pops: []relayscan.PopAggregate{{Pod: "gawk-server-1", PopState: relayscan.PopState{
 		Name: "linked", Linked: true, Live: 7, Forwarded: 2, OutsideViewers: 11, OffersSent: 4,
 		PublicAddrs: []string{"203.0.113.7"}, LanAddr: "192.168.1.20",
-		Broadcasts: []relayscan.PopBroadcast{{ID: "ABC234", Label: "main pc", Forwarded: true, OutsideViewers: 11}},
+		Broadcasts: []relayscan.PopBroadcast{{ID: "ABC234", Label: "main pc", Forwarded: true, OutsideViewers: 11}, {Label: "no code"}},
 		Health:     []relayscan.HealthLine{{Key: "firewall", OK: true}},
 	}}}})
 	e.now = popNow.Add(2 * time.Hour) // "ended" is past its notAfter now
@@ -488,9 +488,12 @@ func TestListAndDetailMergeTheLiveView(t *testing.T) {
 	if d.Link == nil || !d.Link.Connected || d.Link.LanAddr != "192.168.1.20" || len(d.Link.PublicAddrs) != 1 {
 		t.Fatalf("link = %+v", d.Link)
 	}
-	if d.Broadcasts == nil || len(*d.Broadcasts) != 1 || (*d.Broadcasts)[0].ID != "ABC234" || !(*d.Broadcasts)[0].Forwarded ||
+	if d.Broadcasts == nil || len(*d.Broadcasts) != 2 || (*d.Broadcasts)[0].ID != "ABC234" || !(*d.Broadcasts)[0].Forwarded ||
 		(*d.Broadcasts)[0].Links == nil || (*d.Broadcasts)[0].Links.Watch != "https://gawk.example/#/view/ABC234" {
 		t.Fatalf("broadcasts = %+v", d.Broadcasts)
+	}
+	if l := (*d.Broadcasts)[1].Links; l != nil {
+		t.Fatalf("a broadcast without an ID links to %q, want no link", l.Watch)
 	}
 	if d.Health == nil || len(*d.Health) != 1 || (*d.Health)[0].Key != "firewall" {
 		t.Fatalf("health = %+v", d.Health)
