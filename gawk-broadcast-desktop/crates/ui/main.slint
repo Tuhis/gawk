@@ -568,6 +568,25 @@ component Badge inherits Rectangle {
     }
 }
 
+// The picker's mark on the window or display being shared.
+component SharingTag inherits Rectangle {
+    height: 20px;
+    width: layout.preferred-width;
+    border-radius: 6px;
+    background: T.live-soft;
+    layout := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        Text {
+            text: "SHARING NOW";
+            color: T.live-text;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component Kicker inherits Text {
     font-size: 11.5px;
     font-weight: 600;
@@ -3731,23 +3750,7 @@ export component MainWindow inherits Window {
                             RowText {
                                 title: w.title;
                             }
-                            if root.live && !root.paused && root.picker-tab == 0 && root.selected-window == i: Rectangle {
-                                height: 20px;
-                                width: nl.preferred-width;
-                                border-radius: 6px;
-                                background: T.live-soft;
-                                nl := HorizontalLayout {
-                                    padding-left: 7px;
-                                    padding-right: 7px;
-                                    Text {
-                                        text: "SHARING NOW";
-                                        color: T.live-text;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
+                            if root.live && !root.paused && root.picker-tab == 0 && root.selected-window == i: SharingTag { }
                         }
                     }
                     if root.draft-tab == 0 && root.windows.length == 0: Text {
@@ -3783,23 +3786,7 @@ export component MainWindow inherits Window {
                             RowText {
                                 title: m.label;
                             }
-                            if root.live && !root.paused && root.picker-tab == 1 && root.selected-monitor == i: Rectangle {
-                                height: 20px;
-                                width: ml.preferred-width;
-                                border-radius: 6px;
-                                background: T.live-soft;
-                                ml := HorizontalLayout {
-                                    padding-left: 7px;
-                                    padding-right: 7px;
-                                    Text {
-                                        text: "SHARING NOW";
-                                        color: T.live-text;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
+                            if root.live && !root.paused && root.picker-tab == 1 && root.selected-monitor == i: SharingTag { }
                         }
                     }
                 }
