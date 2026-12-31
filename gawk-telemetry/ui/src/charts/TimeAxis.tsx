@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 
 import { ZOOM_ID, type EChartsOption, type EChartsType } from './echarts.ts';
 import { usePalette } from './palette.ts';
-import { cursorLabel, timeTicks } from './stack.ts';
+import { clockTime } from '../lib/format.ts';
+import { timeTicks } from './stack.ts';
 import { useChart } from './useChart.ts';
 import styles from './TimeAxis.module.css';
 
@@ -45,7 +46,7 @@ export function TimeAxis({
             transform: `translateX(${cursorPct < 6 ? '0' : cursorPct > 94 ? '-100%' : '-50%'})`,
           }}
         >
-          {cursorLabel(cursorMs!)}
+          {clockTime(cursorMs!)}
         </span>
       )}
     </div>

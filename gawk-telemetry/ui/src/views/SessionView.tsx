@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchCompare, fetchDiagnose, fetchDips, fetchSession } from '../api/client.ts';
 import type { Comparison, DipReport, FieldDoc, Report, Severity, Timeline } from '../api/types.ts';
 import { usePalette } from '../charts/palette.ts';
-import { cursorLabel, lastValue, readoutValue, useStack, valueAt, type Stack } from '../charts/stack.ts';
+import { lastValue, readoutValue, useStack, valueAt, type Stack } from '../charts/stack.ts';
 import { StackChart } from '../charts/StackChart.tsx';
 import { Y_GUTTER, type StackBand, type StackMark, type StackSeries } from '../charts/stackOption.ts';
 import { TimeAxis, ZoomBar } from '../charts/TimeAxis.tsx';
@@ -11,7 +11,7 @@ import { AnnotationPanel } from '../components/Annotations.tsx';
 import { DipTable } from '../components/DipPanel.tsx';
 import { ReportPanel } from '../components/Findings.tsx';
 import { SeverityBadge } from '../components/SeverityBadge.tsx';
-import { absoluteTime, compactTime, dur, EMPTY, num, rangeLabel, timeZoneLabel } from '../lib/format.ts';
+import { absoluteTime, clockTime, compactTime, dur, EMPTY, num, rangeLabel, timeZoneLabel } from '../lib/format.ts';
 import { download, sessionBundle, timelineToCsv } from '../lib/export.ts';
 import { useAnnotations } from '../lib/useAnnotations.ts';
 import { href, isSessionId, useDocumentTitle, useUrlState } from '../router/router.ts';
@@ -298,7 +298,7 @@ function TimelinePanel({
         {event && <span className={styles.event}>▏{event}</span>}
         <span className={view.dim}>
           crosshair{' '}
-          <b className={styles.crossT}>{stack.cursorMs === null ? '—' : cursorLabel(stack.cursorMs)}</b>
+          <b className={styles.crossT}>{stack.cursorMs === null ? '—' : clockTime(stack.cursorMs)}</b>
         </span>
       </div>
       {model.charts.length === 0 ? (
