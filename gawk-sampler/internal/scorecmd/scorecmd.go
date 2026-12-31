@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,7 +130,7 @@ func Score(d *detect.Detector, dir string, labels []string) (Result, error) {
 		}
 		scores := detect.LabelScores(dets, all)
 		r.Sample = append(r.Sample, screening.SampleScore(scores, labels))
-		if parent := filepath.Base(filepath.Dir(path)); slicesContains(all, parent) {
+		if parent := filepath.Base(filepath.Dir(path)); slices.Contains(all, parent) {
 			r.PerLabel[parent] = append(r.PerLabel[parent], scores[parent])
 		}
 		return nil
@@ -151,15 +152,6 @@ func readImage(path string) (image.Image, error) {
 	defer f.Close()
 	img, _, err := image.Decode(f)
 	return img, err
-}
-
-func slicesContains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 func recall(scores []float64, th float64) float64 {
