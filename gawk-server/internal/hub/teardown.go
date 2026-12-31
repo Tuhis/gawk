@@ -77,8 +77,8 @@ func (r *Registry) ExpireEdgeIfViewerless(id string) bool {
 }
 
 // TerminateBroadcast force-expires a broadcast the operator has banned
-// (docs/42 §4.3) — the ONLY entry point that may kill a LIVE broadcast, and
-// the only one that closes subscribers with something other than 4000.
+// (docs/42 §4.3), and any other that must end while LIVE (StopBroadcast, a
+// PoP's full uplink), closing subscribers with the caller's code.
 //
 // It differs from every other expiry path only in ignoring the
 // publisherActive guard (which stops a racing janitor killing a live
@@ -106,7 +106,7 @@ func (r *Registry) expireBroadcast(id string, ok func(*broadcastHub) bool) bool 
 }
 
 // removeBroadcast is the shared body of every hub removal. force skips the
-// publisherActive guard (admin kill only — see TerminateBroadcast); code and
+// publisherActive guard (see TerminateBroadcast); code and
 // reason are what every subscriber's session is closed with.
 func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force bool, code uint32, reason string) bool {
 	r.mu.Lock()
