@@ -417,6 +417,19 @@ async function readOneServerStream(
     }
     return true;
   };
+  // A small one-shot message, read to EOF. One past its limit is not
+  // cancelled: its parser gets what has come so far.
+  const readMessage = async (limit: number, handle: (msg: Uint8Array) => void, warning: string): Promise<void> => {
+    while (total <= limit) {
+      if (!(await readMore())) break;
+    }
+    try {
+      handle(concatChunks(chunks, total));
+    } catch (e) {
+      carrier.malformed++;
+      log.warn(warning, e);
+    }
+  };
 
   try {
     // Accumulate the two stream-kind bytes (they may span reads).
@@ -449,16 +462,11 @@ async function readOneServerStream(
       // A malformed hello costs telemetry for this session and nothing else —
       // it must never disturb the media path, so it is counted as malformed
       // and dropped like any other unreadable server stream.
-      for (;;) {
-        if (total > TELEMETRY_HELLO_SIZE) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onTelemetryHello?.(parseTelemetryHello(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('telemetry hello unreadable; this session will not report:', e);
-      }
+      await readMessage(
+        TELEMETRY_HELLO_SIZE,
+        (msg) => cb.onTelemetryHello?.(parseTelemetryHello(msg)),
+        'telemetry hello unreadable; this session will not report:',
+      );
       return;
     }
 
@@ -467,16 +475,11 @@ async function readOneServerStream(
       // leniently — a malformed endpoint costs only the advertised
       // destination (reporting stays on the configured URL), never the media
       // path.
-      for (;;) {
-        if (total > 5 + TELEMETRY_ENDPOINT_MAX_URL_LEN + 64) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onTelemetryEndpoint?.(parseTelemetryEndpoint(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('telemetry endpoint unreadable; reporting stays on the configured URL:', e);
-      }
+      await readMessage(
+        5 + TELEMETRY_ENDPOINT_MAX_URL_LEN + 64,
+        (msg) => cb.onTelemetryEndpoint?.(parseTelemetryEndpoint(msg)),
+        'telemetry endpoint unreadable; reporting stays on the configured URL:',
+      );
       return;
     }
 
@@ -484,32 +487,22 @@ async function readOneServerStream(
       // Fixed 5 bytes; read to EOF and parse strictly. Best-effort like the
       // hello: an unreadable capabilities message costs striping (and the
       // parity-level display) for this session, never the media path.
-      for (;;) {
-        if (total > RELAY_CAPABILITIES_SIZE) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onRelayCapabilities?.(parseRelayCapabilities(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('relay capabilities unreadable; striping stays unavailable:', e);
-      }
+      await readMessage(
+        RELAY_CAPABILITIES_SIZE,
+        (msg) => cb.onRelayCapabilities?.(parseRelayCapabilities(msg)),
+        'relay capabilities unreadable; striping stays unavailable:',
+      );
       return;
     }
 
     if (head1 === TYPE_SESSION_CLOSING) {
       // Fixed 6 bytes; read to EOF and parse strictly. An unreadable
       // notice costs only the reason shown for the close, never media.
-      for (;;) {
-        if (total > SESSION_CLOSING_SIZE) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onSessionClosing?.(parseSessionClosing(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('session closing notice unreadable:', e);
-      }
+      await readMessage(
+        SESSION_CLOSING_SIZE,
+        (msg) => cb.onSessionClosing?.(parseSessionClosing(msg)),
+        'session closing notice unreadable:',
+      );
       return;
     }
 
