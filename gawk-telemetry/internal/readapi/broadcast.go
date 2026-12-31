@@ -484,6 +484,12 @@ func attachLegs(lanes []Lane, obs []relayObservation, fromMs, toMs int64) {
 // worstOfEach reduces a series to at most limit points, keeping the highest
 // value of each run — for a drop rate, the worst moment of it.
 func worstOfEach(pts []LanePoint, limit int) ([]LanePoint, bool) {
+	return keepWorst(pts, limit, func(a, b float64) bool { return a > b })
+}
+
+// keepWorst reduces a series to at most limit points, keeping the first point
+// of each run that no other is worse than.
+func keepWorst(pts []LanePoint, limit int, worse func(a, b float64) bool) ([]LanePoint, bool) {
 	if len(pts) <= limit {
 		return pts, false
 	}
@@ -493,7 +499,7 @@ func worstOfEach(pts []LanePoint, limit int) ([]LanePoint, bool) {
 		end := min(i+step, len(pts))
 		worst := pts[i]
 		for _, p := range pts[i+1 : end] {
-			if p.Value > worst.Value {
+			if worse(p.Value, worst.Value) {
 				worst = p
 			}
 		}
