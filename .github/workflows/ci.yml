@@ -124,10 +124,11 @@ jobs:
           echo "Runner label: ${{ vars.RUNNER_LABEL || 'ubuntu-latest (RUNNER_LABEL unset)' }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
         with:
-          # The diff is against the base commit, which shallow cannot see. The
-          # repo is ~12 MB, so a full clone is cheaper than reasoning about how
-          # deep is deep enough.
+          # The diff is against the base commit, which shallow cannot see.
+          # blob:none leaves old file contents out: 23.5 MB instead of 51
+          # (2026-12-31). git downloads the few that rename detection reads.
           fetch-depth: 0
+          filter: blob:none
       # The filter below is only as right as the base it diffs against.
       - name: Test the diff base
         run: ./.github/scripts/diff-base_test.sh
