@@ -131,21 +131,28 @@ func (r *Registry) AcquirePeekAddr(src netip.Addr) (release func(), err error) {
 	if !src.IsValid() || r.opts.Peeks.MaxPerIP <= 0 {
 		return func() {}, nil
 	}
+	return r.acquireAddr(r.peekAddrs, src, r.opts.Peeks.MaxPerIP, ErrPeekLimit)
+}
+
+// acquireAddr counts one session against src in counts (peekAddrs or
+// knockAddrs), or answers full when src has limit of them. The release
+// takes effect once.
+func (r *Registry) acquireAddr(counts map[netip.Addr]int, src netip.Addr, limit int, full error) (release func(), err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.peekAddrs[src] >= r.opts.Peeks.MaxPerIP {
-		return nil, ErrPeekLimit
+	if counts[src] >= limit {
+		return nil, full
 	}
-	r.peekAddrs[src]++
+	counts[src]++
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			if r.peekAddrs[src] <= 1 {
-				delete(r.peekAddrs, src)
+			if counts[src] <= 1 {
+				delete(counts, src)
 			} else {
-				r.peekAddrs[src]--
+				counts[src]--
 			}
 		})
 	}, nil
