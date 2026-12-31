@@ -73,7 +73,8 @@ prepare() {
     gawk-android/scripts/install-sdk.sh gawk-android/rust/rust-toolchain.toml |
     sed 's# .*/#  #' > /opt/android-tools/applied.sha256
   cat /opt/android-tools/applied.sha256
-  CARGO_HOME=/opt/android-cargo cargo fetch --locked --manifest-path gawk-android/rust/Cargo.toml
+  # From the workspace: its rust-toolchain.toml is what names the compiler.
+  (cd gawk-android/rust && CARGO_HOME=/opt/android-cargo cargo fetch --locked)
 }
 
 layers() {
@@ -85,10 +86,13 @@ layers() {
     tar -c -C / --sort=name --mtime=@0 --owner=1001 --group=1001 --numeric-owner "${@:2}" |
       gzip -n -6 > "$1"
   }
-  pack "$1/1-sdk.tar.gz" opt/android &
-  pack "$1/2-jdk.tar.gz" opt/jdk opt/android-tools &
-  pack "$1/3-warm.tar.gz" opt/android-cargo opt/android-gradle &
-  wait %1 && wait %2 && wait %3
+  local pids=() pid
+  pack "$1/1-sdk.tar.gz" opt/android & pids+=($!)
+  pack "$1/2-jdk.tar.gz" opt/jdk opt/android-tools & pids+=($!)
+  pack "$1/3-warm.tar.gz" opt/android-cargo opt/android-gradle & pids+=($!)
+  # One `wait` each: set -e ignores a failure inside an && list, and an
+  # incomplete layer must not reach the pool.
+  for pid in "${pids[@]}"; do wait "$pid"; done
   ls -l "$1"
 }
 
