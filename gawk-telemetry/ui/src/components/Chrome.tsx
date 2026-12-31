@@ -4,6 +4,7 @@ import { fetchMe } from '../api/client.ts';
 import type { Coverage, Me } from '../api/types.ts';
 import { useAuthStore } from '../auth/auth.ts';
 import { absoluteTime, dur, shortDate, timeZoneLabel } from '../lib/format.ts';
+import { useNarrow } from '../lib/useNarrow.ts';
 import { href, useRoute, type ViewName } from '../router/router.ts';
 import { CLOCK_SKEW_WARN_MS, useMetaStore } from '../state/metaStore.ts';
 import { isStale, useLiveStore } from '../state/liveStore.ts';
@@ -368,14 +369,7 @@ export function DataSince({ coverage, fromMs }: { coverage?: Coverage; fromMs: n
  * pretending otherwise costs more than admitting it.
  */
 export function DesktopOnly({ what }: { what: string }) {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 720px)');
-    const update = () => setNarrow(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
+  const narrow = useNarrow();
   if (!narrow) return null;
   return (
     <p className={styles.desktopOnly} role="note">

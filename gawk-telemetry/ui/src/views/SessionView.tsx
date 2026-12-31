@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchCompare, fetchDiagnose, fetchDips, fetchSession } from '../api/client.ts';
 import type { Comparison, DipReport, FieldDoc, Report, Severity, Timeline } from '../api/types.ts';
 import { usePalette } from '../charts/palette.ts';
-import { cursorLabel, lastValue, readoutValue, useStack, valueAt, type Stack } from '../charts/stack.ts';
+import { lastValue, readoutValue, useStack, valueAt, type Stack } from '../charts/stack.ts';
 import { StackChart } from '../charts/StackChart.tsx';
 import { Y_GUTTER, type StackBand, type StackMark, type StackSeries } from '../charts/stackOption.ts';
 import { TimeAxis, ZoomBar } from '../charts/TimeAxis.tsx';
@@ -11,8 +11,9 @@ import { AnnotationPanel } from '../components/Annotations.tsx';
 import { DipTable } from '../components/DipPanel.tsx';
 import { ReportPanel } from '../components/Findings.tsx';
 import { SeverityBadge } from '../components/SeverityBadge.tsx';
-import { absoluteTime, compactTime, dur, EMPTY, num, rangeLabel, timeZoneLabel } from '../lib/format.ts';
+import { absoluteTime, clockTime, compactTime, dur, EMPTY, num, rangeLabel, timeZoneLabel } from '../lib/format.ts';
 import { download, sessionBundle, timelineToCsv } from '../lib/export.ts';
+import { toSpans } from '../lib/series.ts';
 import { useAnnotations } from '../lib/useAnnotations.ts';
 import { href, isSessionId, useDocumentTitle, useUrlState } from '../router/router.ts';
 import { fieldDoc, useMetaStore } from '../state/metaStore.ts';
@@ -298,7 +299,7 @@ function TimelinePanel({
         {event && <span className={styles.event}>▏{event}</span>}
         <span className={view.dim}>
           crosshair{' '}
-          <b className={styles.crossT}>{stack.cursorMs === null ? '—' : cursorLabel(stack.cursorMs)}</b>
+          <b className={styles.crossT}>{stack.cursorMs === null ? '—' : clockTime(stack.cursorMs)}</b>
         </span>
       </div>
       {model.charts.length === 0 ? (
@@ -568,17 +569,7 @@ function buildCharts(
 
   // Hidden-tab spans, folded from the boolean the same way the live view
   // shades them.
-  const hidden: Array<{ fromMs: number; toMs: number }> = [];
-  let runStart: number | null = null;
-  for (const p of tl.points) {
-    const on = p.documentHidden === 1;
-    if (on && runStart === null) runStart = at(p);
-    if (!on && runStart !== null) {
-      hidden.push({ fromMs: runStart, toMs: at(p) });
-      runStart = null;
-    }
-  }
-  if (runStart !== null && tl.points.length) hidden.push({ fromMs: runStart, toMs: at(tl.points[tl.points.length - 1]) });
+  const hidden = toSpans(tl.points.map((p) => [at(p), p.documentHidden === 1 ? 1 : 0]));
 
   // The session's own sampling cadence: the median gap between points. A
   // readout older than a couple of these is absent at the crosshair (UD9).

@@ -376,7 +376,7 @@ type Trace struct {
 
 // EvaluateTrace is Evaluate plus a per-rule account of what happened.
 //
-// It runs the SAME loop rather than a parallel one: a trace produced by a
+// It runs the SAME step (Report.apply) rather than a parallel one: a trace produced by a
 // second implementation would eventually explain a verdict the engine did not
 // reach, which is worse than no trace at all.
 func EvaluateTrace(f *Facts, rs []Rule) (Report, []Trace) {
@@ -384,41 +384,10 @@ func EvaluateTrace(f *Facts, rs []Rule) (Report, []Trace) {
 	rep := Report{Subject: f.Subject, Scope: f.Scope, Caveats: f.Caveats}
 	for _, r := range rs {
 		t := Trace{ID: r.ID, Scope: r.Scope}
-		if !ruleApplies(r, f) {
-			t.Outcome = "out-of-scope"
-			traces = append(traces, t)
-			continue
+		t.Outcome, t.Missing, t.Severity = rep.apply(r, f)
+		if t.Outcome != "out-of-scope" {
+			t.Read, t.ReadText = f.readAll(r.Requires)
 		}
-		t.Read, t.ReadText = f.readAll(r.Requires)
-		var missing []string
-		for _, sig := range r.Requires {
-			if !f.has(sig) {
-				missing = append(missing, sig)
-			}
-		}
-		if len(missing) > 0 {
-			rep.Unavailable = append(rep.Unavailable, Missing{ID: r.ID, Signals: missing})
-			t.Outcome, t.Missing = "unavailable", missing
-			traces = append(traces, t)
-			continue
-		}
-		finding := r.Eval(f)
-		if finding == nil {
-			rep.Passed = append(rep.Passed, r.ID)
-			t.Outcome = "passed"
-			traces = append(traces, t)
-			continue
-		}
-		finding.ID = r.ID
-		if finding.Verdict == "" {
-			finding.Verdict = r.Verdict
-		}
-		if finding.Action == "" {
-			finding.Action = r.Action
-		}
-		finding.Confidence = capConfidence(finding.Confidence, finding.Evidence)
-		rep.Findings = append(rep.Findings, *finding)
-		t.Outcome, t.Severity = "fired", finding.Severity
 		traces = append(traces, t)
 	}
 	rankReport(&rep)
@@ -465,37 +434,43 @@ func (f *Facts) readAll(requires []string) (map[string]float64, map[string]strin
 func Evaluate(f *Facts, rs []Rule) Report {
 	rep := Report{Subject: f.Subject, Scope: f.Scope, Caveats: f.Caveats}
 	for _, r := range rs {
-		if !ruleApplies(r, f) {
-			continue
-		}
-		var missing []string
-		for _, sig := range r.Requires {
-			if !f.has(sig) {
-				missing = append(missing, sig)
-			}
-		}
-		if len(missing) > 0 {
-			rep.Unavailable = append(rep.Unavailable, Missing{ID: r.ID, Signals: missing})
-			continue
-		}
-		finding := r.Eval(f)
-		if finding == nil {
-			rep.Passed = append(rep.Passed, r.ID)
-			continue
-		}
-		finding.ID = r.ID
-		if finding.Verdict == "" {
-			finding.Verdict = r.Verdict
-		}
-		if finding.Action == "" {
-			finding.Action = r.Action
-		}
-		finding.Confidence = capConfidence(finding.Confidence, finding.Evidence)
-		rep.Findings = append(rep.Findings, *finding)
+		rep.apply(r, f)
 	}
-
 	rankReport(&rep)
 	return rep
+}
+
+// apply runs one rule and files its result in the report. Shared by Evaluate
+// and EvaluateTrace; what it returns is only for the trace, which the live
+// page's Evaluate must not pay for.
+func (rep *Report) apply(r Rule, f *Facts) (outcome string, missing []string, sev Severity) {
+	if !ruleApplies(r, f) {
+		return "out-of-scope", nil, ""
+	}
+	for _, sig := range r.Requires {
+		if !f.has(sig) {
+			missing = append(missing, sig)
+		}
+	}
+	if len(missing) > 0 {
+		rep.Unavailable = append(rep.Unavailable, Missing{ID: r.ID, Signals: missing})
+		return "unavailable", missing, ""
+	}
+	finding := r.Eval(f)
+	if finding == nil {
+		rep.Passed = append(rep.Passed, r.ID)
+		return "passed", nil, ""
+	}
+	finding.ID = r.ID
+	if finding.Verdict == "" {
+		finding.Verdict = r.Verdict
+	}
+	if finding.Action == "" {
+		finding.Action = r.Action
+	}
+	finding.Confidence = capConfidence(finding.Confidence, finding.Evidence)
+	rep.Findings = append(rep.Findings, *finding)
+	return "fired", nil, finding.Severity
 }
 
 // rankReport is the ordering and the positive verdict, shared by Evaluate and

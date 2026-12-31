@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type { Severity } from '../api/types.ts';
+import { rank } from '../lib/severity.ts';
 
 // View state that must survive a data refresh. The old vanilla page rebuilt its
 // DOM every 2 s and lost all of this, which made a card unreadable — a human
@@ -109,8 +110,6 @@ export function opensByDefault(severity: Severity): boolean {
   return severity === 'bad' || severity === 'warn';
 }
 
-const RANK: Record<Severity, number> = { bad: 3, warn: 2, unknown: 1, ok: 0 };
-
 /**
  * Whether a watched broadcast has got WORSE since it was starred. This is the
  * whole of UD19's alerting: a row that visibly changes while you are looking at
@@ -118,5 +117,5 @@ const RANK: Record<Severity, number> = { bad: 3, warn: 2, unknown: 1, ok: 0 };
  */
 export function hasEscalated(from: Severity | undefined, now: Severity): boolean {
   if (from === undefined) return false;
-  return RANK[now] > RANK[from];
+  return rank(now) > rank(from);
 }

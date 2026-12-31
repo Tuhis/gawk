@@ -6,6 +6,7 @@ package readapi
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/relayscrape"
@@ -241,7 +242,7 @@ func chainLane(c chain, segs []Lane) Lane {
 		if out.Severity.Rank() < rules.SeverityBad.Rank() {
 			out.Severity = rules.SeverityBad
 		}
-		out.Verdict = "reconnect loop: " + itoa(ll.Sessions) + " sessions"
+		out.Verdict = "reconnect loop: " + strconv.Itoa(ll.Sessions) + " sessions"
 		if ll.Reason != "" {
 			out.Verdict += " — " + ll.Reason
 		}
@@ -263,22 +264,7 @@ func lastReconnectReason(events []LaneEvent) string {
 // LOWEST value of each run — for a frame rate, its worst moment, the same
 // rule sessionLane's own downsampling follows.
 func lowestOfEach(pts []LanePoint, limit int) ([]LanePoint, bool) {
-	if len(pts) <= limit {
-		return pts, false
-	}
-	step := (len(pts) + limit - 1) / limit
-	out := make([]LanePoint, 0, limit)
-	for i := 0; i < len(pts); i += step {
-		end := min(i+step, len(pts))
-		worst := pts[i]
-		for _, p := range pts[i+1 : end] {
-			if p.Value < worst.Value {
-				worst = p
-			}
-		}
-		out = append(out, worst)
-	}
-	return out, true
+	return keepWorst(pts, limit, func(a, b float64) bool { return a < b })
 }
 
 // pickChains chooses which participants get a lane when there are more than

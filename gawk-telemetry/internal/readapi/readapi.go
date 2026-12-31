@@ -607,13 +607,7 @@ func (a *API) Diagnose(sessionID string) (*rules.Report, error) {
 		return nil, err
 	}
 	row, in, relayObs := a.joinedRow(ref, lines)
-
-	f := a.factsFor(row, in, relayObs)
-	rep := rules.Evaluate(f, a.rs)
-	rep.Subject = sessionID
-	if a.dashboard != "" {
-		rep.DashboardURL = a.dashboard + "#/session/" + sessionID
-	}
+	rep := a.DiagnoseRow(row, in, relayObs)
 	return &rep, nil
 }
 
@@ -1548,7 +1542,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var fields []string
 		if f := r.URL.Query().Get("fields"); f != "" {
-			fields = splitCSV(f)
+			fields = SplitCSV(f)
 		}
 		out, err := a.GetSessionDetail(r.PathValue("id"), SessionQuery{
 			Fields: fields, Points: intOf(r, "points"),
@@ -1877,7 +1871,9 @@ func triBoolOf(r *http.Request, key string) *bool {
 	return &b
 }
 
-func splitCSV(s string) []string {
+// SplitCSV splits a comma-separated `fields` argument, dropping empty parts.
+// The HTTP API and the MCP tool share it, so both read a list the same way.
+func SplitCSV(s string) []string {
 	var out []string
 	cur := ""
 	for i := 0; i < len(s); i++ {

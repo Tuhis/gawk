@@ -214,7 +214,7 @@ func (s *Server) buildTools(opts Options) []Tool {
 			call: func(a map[string]any) (any, error) {
 				var fields []string
 				if f := strArg(a, "fields"); f != "" {
-					fields = splitCSV(f)
+					fields = readapi.SplitCSV(f)
 				}
 				return s.api.GetSession(strArg(a, "sessionId"), fields, intArg(a, "points"))
 			},
@@ -444,23 +444,4 @@ func intArg(a map[string]any, key string) int {
 		return v
 	}
 	return 0
-}
-
-func splitCSV(s string) []string {
-	var out []string
-	cur := ""
-	for i := 0; i < len(s); i++ {
-		if s[i] == ',' {
-			if cur != "" {
-				out = append(out, cur)
-			}
-			cur = ""
-			continue
-		}
-		cur += string(s[i])
-	}
-	if cur != "" {
-		out = append(out, cur)
-	}
-	return out
 }

@@ -292,7 +292,7 @@ func (a *API) Trends(q TrendQuery) (*Trend, error) {
 	}
 	bucket := q.BucketMs
 	if bucket <= 0 {
-		bucket = max64(int64(to.Sub(from)/time.Millisecond)/60, int64(time.Hour/time.Millisecond))
+		bucket = max(int64(to.Sub(from)/time.Millisecond)/60, int64(time.Hour/time.Millisecond))
 	}
 	if n := int64(to.Sub(from)/time.Millisecond) / bucket; n > MaxBuckets {
 		bucket = int64(to.Sub(from)/time.Millisecond) / MaxBuckets
@@ -568,11 +568,4 @@ func aggregate(vals []float64, stat string) float64 {
 	default:
 		return median(vals)
 	}
-}
-
-func max64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }

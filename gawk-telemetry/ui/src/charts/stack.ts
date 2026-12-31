@@ -245,16 +245,6 @@ function tickLabel(t: number, step: number): string {
   });
 }
 
-/** The crosshair's own label: the instant to the second. */
-export function cursorLabel(t: number): string {
-  return new Date(t).toLocaleTimeString(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
-}
-
 /** A readout number: as many digits as the magnitude deserves. */
 export function readoutValue(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
