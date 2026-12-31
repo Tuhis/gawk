@@ -46,6 +46,8 @@ enum UIWait {
     /// play. It dials, waits for a keyframe and decodes, so on a loaded
     /// runner it takes far longer than a UI step.
     static let media: TimeInterval = 60
+    /// How many taps on one control get a full wait of their own.
+    static let tries = 3
 }
 
 extension XCUIElement {
@@ -188,14 +190,18 @@ extension XCTestCase {
 
     /// Opens the menu `opener` shows until `item` is in it: a tap on the
     /// opener can be dropped on a slow runner like any other. An open that
-    /// is only slow gets 5 s before the next tap, which would close it.
+    /// is only slow gets 5 s before the next tap, which would close it. As
+    /// in `choose`, the time a tap takes isn't the next try's.
     @MainActor
     func openMenu(_ opener: XCUIElement, showing item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(UIWait.step)
+        var deadline = Date().addingTimeInterval(UIWait.step)
+        var taps = 0
         repeat {
             if item.exists { return }
             if canTap(opener) {
                 opener.tap()
+                taps += 1
+                if taps < UIWait.tries { deadline = Date().addingTimeInterval(UIWait.step) }
                 if item.waitForExistence(timeout: 5) { return }
             } else {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -213,26 +219,38 @@ extension XCTestCase {
     /// taps, for 10 s and more while the menu closes (CI, 2026-10-13); a
     /// menu stalled open can look the same. So an item that can take a tap
     /// again is tapped again, a menu that closed without the effect is opened
-    /// again, and anything else is waited out. While the menu is still
-    /// appearing its items have no frame ({inf, inf}) and `isHittable` fails
-    /// the test outright (CI, 2026-10-06), hence `canTap`.
+    /// again, and anything else is waited out.
+    ///
+    /// XCTest waits for the app to idle before it taps, and over a playing
+    /// video that wait took up to 33 s (CI, 2026-12-30): one lost tap then
+    /// spent the whole budget and was never retried. So the budget starts
+    /// again after each of the first tries. The player's controls can hide
+    /// meanwhile, and are shown again to reopen the menu.
+    ///
+    /// While the menu is still appearing its items have no frame
+    /// ({inf, inf}) and `isHittable` fails the test outright (CI,
+    /// 2026-10-06), hence `canTap`.
     @MainActor
     func choose(
         _ label: String, from opener: XCUIElement, in app: XCUIApplication, until chosen: () -> Bool,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let items = app.buttons.matching(NSPredicate(format: "label == %@", label))
-        let deadline = Date().addingTimeInterval(2 * UIWait.step)
+        var deadline = Date().addingTimeInterval(2 * UIWait.step)
+        var taps = 0
         repeat {
             if chosen() { return }
             if let item = items.allElementsBoundByIndex.first(where: { canTap($0) }) {
                 item.tap()
+                taps += 1
+                if taps < UIWait.tries { deadline = Date().addingTimeInterval(2 * UIWait.step) }
                 let shown = Date().addingTimeInterval(5)
                 while Date() < shown {
                     if chosen() { return }
                     RunLoop.current.run(until: Date().addingTimeInterval(0.25))
                 }
             } else if !items.firstMatch.exists {
+                if opener.exists, !canTap(opener) { revealControls(app, probe: opener.identifier) }
                 openMenu(opener, showing: items.firstMatch, file: file, line: line)
             } else {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.25))
