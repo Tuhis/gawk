@@ -151,7 +151,7 @@ func newCameraPoster(serverName, psk string, rootCAs *x509.CertPool) cameraPoste
 		target := "https://" + addr + pathAndQuery + sep + "psk=" + url.QueryEscape(psk)
 		hr, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(string(raw)))
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("camera call to %s: %w", addr, withoutURL(err))
 		}
 		status, err := sendPodJSON(hc, hr)
 		if err != nil {

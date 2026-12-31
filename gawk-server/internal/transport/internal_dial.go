@@ -46,14 +46,20 @@ func sendPodJSON(hc *http.Client, hr *http.Request) (int, error) {
 	hr.Header.Set("Content-Type", "application/json")
 	rsp, err := hc.Do(hr)
 	if err != nil {
-		// The URL carries the PSK: never let it reach a log.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return 0, err
+		return 0, withoutURL(err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(rsp.Body, 4096))
 	_ = rsp.Body.Close()
 	return rsp.StatusCode, nil
+}
+
+// withoutURL is err without the URL it quotes. An internal URL carries the
+// PSK, and callers log these errors, so every error from building or sending
+// an internal request goes through here.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }

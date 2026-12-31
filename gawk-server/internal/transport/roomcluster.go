@@ -92,6 +92,7 @@ func newRoomProxyDialer(serverName, psk string, rootCAs *x509.CertPool) roomProx
 		rsp, sess, err := d.Dial(ctx, target, http.Header{"Origin": []string{internalEdgeOrigin}})
 		if err != nil {
 			_ = d.Close()
+			err = withoutURL(err)
 			if rsp != nil {
 				return rsp.StatusCode, nil, fmt.Errorf("internal room dial to %s: status %d: %w", addr, rsp.StatusCode, err)
 			}
