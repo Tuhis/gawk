@@ -176,6 +176,10 @@ reports the raw video's size to the room's layout; it reports the area's.
   | Machine | Crop without a copy | Until encoded, copy / no copy (middle, ms) |
   |---|---|---|
   | Windows, NVIDIA, Chrome 159, 2560x1440 (2026-12-31) | Clean, on drawn and captured pictures, with about 1240x630 areas in hardware. The large area's encoder was not known to be hardware | 18.9 / 3.5 at 2252x1142, same unknown encoder |
+  | Same, page fixed to ask for hardware (2026-12-31) | Clean, captured screen, 2252x1142 in hardware at 30 fps and 1238x628 at 60 | 32.7 / 5.1 at 2252x1142, 30.6 / 4.0 at 1920x1080; whole screen 6.4 |
+
+  On that machine Chrome offers no hardware H.264 for 2252x1142 at 60 fps, and a
+  broadcast of that size gets an encoder Chrome doesn't call hardware.
 
   The first version of the page took the encoder a broadcast gets, which at
   1440p60 was the first one that accepts the size, hardware or not. It now
