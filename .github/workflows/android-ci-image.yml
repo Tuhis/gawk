@@ -29,6 +29,7 @@ on:
       - "gawk-android/settings.gradle.kts"
       - ".github/actions/rust-shared-cache/**"
       - ".github/workflows/android-ci-image.yml"
+      - ".github/scripts/publish-ci-image.sh"
   # Build without pushing, so a broken Dockerfile is a red PR rather than a
   # red main.
   pull_request:
@@ -67,38 +68,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v7
+        id: build
         with:
           context: .
           file: .github/actions/android-container-setup/Dockerfile
           # zstd and `push=` in here for the reasons desktop-ci-image.yml
           # gives: every job unpacks the whole image into a fresh dind.
           outputs: type=image,push=${{ env.PUSH }},oci-mediatypes=true,compression=zstd,compression-level=6,force-compression=true
-          tags: |
-            ghcr.io/tuhis/gawk-android-ci:latest
-            ghcr.io/tuhis/gawk-android-ci:${{ github.sha }}
-      # zot re-syncs a moved tag on the first request for it, which waits for
-      # the whole image: make this job that request, instead of the next
-      # android job. Advisory, as in desktop-ci-image.yml.
-      - name: Warm the in-cluster registry cache
+          # Not `latest`: the next step moves it.
+          tags: ghcr.io/tuhis/gawk-android-ci:${{ github.sha }}
+      - name: Copy it into the registry cache, then move `latest`
         if: env.PUSH == 'true'
-        run: |
-          mirror=registry-cache.actions-runners.svc.cluster.local
-          if ! getent hosts "$mirror" >/dev/null; then
-            echo "No in-cluster registry cache here; nothing to warm."
-            exit 0
-          fi
-          # The tag names an index, and asking zot for that copies only the
-          # index, which left the layers to the next android jobs: their pulls
-          # gave up after 30 s (run 52933443388). As desktop-ci-image.yml
-          # does, ask for each manifest it lists.
-          accept='Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json'
-          repo=http://$mirror:5000/v2/tuhis/gawk-android-ci/manifests
-          index=$(curl -fsS --max-time 60 -H "$accept" "$repo/latest" || true)
-          for digest in $(grep -o 'sha256:[0-9a-f]\{64\}' <<<"$index" | sort -u); do
-            out=$(curl -s -o /dev/null --max-time 600 --retry 3 --retry-all-errors \
-              -w '%{http_code} %{time_total}s' -H "$accept" "$repo/$digest" || true)
-            echo "registry cache: $digest $out"
-          done
+        run: .github/scripts/publish-ci-image.sh tuhis/gawk-android-ci "$DIGEST" latest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
 
   # android-container-setup/runner-image.sh says what this makes and why it isn't
   # a Dockerfile. ioio's Flux puts the newest `runner-<timestamp>` tag on the
