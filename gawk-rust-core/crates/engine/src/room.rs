@@ -1402,16 +1402,8 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
                         let ours = ctx.identity.borrow().clone();
                         match ours {
                             Some(id) if local.ours_listed => {
-                                let rec = command_record(&wire::RoomCommand {
-                                    kind: wire::ROOM_COMMAND_DETACH,
-                                    broadcast_id: id.broadcast_id,
-                                    ..wire::RoomCommand::default()
-                                });
-                                let written = match rec {
-                                    Ok(rec) => conn.write(&rec).await.is_ok(),
-                                    Err(_) => false,
-                                };
-                                if !written {
+                                let detach = RoomRequest::Remove(id.broadcast_id);
+                                if write_request(conn.as_ref(), detach).await.is_err() {
                                     break Serve::Lost;
                                 }
                                 // Wait (bounded) for the relay's
@@ -1435,35 +1427,8 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
                             break Serve::Lost;
                         }
                     }
-                    Some(RoomRequest::Remove(broadcast_id)) => {
-                        let rec = command_record(&wire::RoomCommand {
-                            kind: wire::ROOM_COMMAND_DETACH,
-                            broadcast_id,
-                            ..wire::RoomCommand::default()
-                        });
-                        let written = match rec {
-                            Ok(rec) => conn.write(&rec).await.is_ok(),
-                            Err(_) => false,
-                        };
-                        if !written {
-                            break Serve::Lost;
-                        }
-                    }
-                    Some(RoomRequest::EndRoom) => {
-                        let rec = command_record(&wire::RoomCommand {
-                            kind: wire::ROOM_COMMAND_END_ROOM,
-                            ..wire::RoomCommand::default()
-                        });
-                        let written = match rec {
-                            Ok(rec) => conn.write(&rec).await.is_ok(),
-                            Err(_) => false,
-                        };
-                        if !written {
-                            break Serve::Lost;
-                        }
-                    }
-                    Some(call) => {
-                        if write_call_request(conn.as_ref(), call).await.is_err() {
+                    Some(req) => {
+                        if write_request(conn.as_ref(), req).await.is_err() {
                             break Serve::Lost;
                         }
                     }
@@ -1553,10 +1518,20 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
     }
 }
 
-/// Writes one of the call requests (R94, docs/98 D9). `Err` = the write
-/// failed (the connection is gone). The relay answers each on the stream.
-async fn write_call_request(conn: &dyn RoomConn, req: RoomRequest) -> Result<(), ()> {
+/// Writes a request that is one command: Remove, EndRoom and the call
+/// requests (R94, docs/98 D9). `Err` = the write failed (the connection is
+/// gone). The relay answers each on the stream.
+async fn write_request(conn: &dyn RoomConn, req: RoomRequest) -> Result<(), ()> {
     let rec = match &req {
+        RoomRequest::Remove(broadcast_id) => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_DETACH,
+            broadcast_id: broadcast_id.clone(),
+            ..wire::RoomCommand::default()
+        }),
+        RoomRequest::EndRoom => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_END_ROOM,
+            ..wire::RoomCommand::default()
+        }),
         RoomRequest::VoiceJoin => command_record(&wire::RoomCommand {
             kind: wire::ROOM_COMMAND_VOICE_JOIN,
             ..wire::RoomCommand::default()
