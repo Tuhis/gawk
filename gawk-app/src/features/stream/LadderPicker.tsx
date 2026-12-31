@@ -2,6 +2,7 @@ import styles from './stream.module.css';
 import {
   FRAMERATE_SELECTIONS,
   RESOLUTION_SELECTIONS,
+  resolutionLabel,
   type FramerateSelection,
   type ResolutionSelection,
 } from '../../media/ladder';
@@ -15,11 +16,6 @@ interface Props {
   // Probe matrix backing the option annotations. null (probe unavailable /
   // not yet landed) renders options unannotated.
   matrix?: SupportMatrix | null;
-}
-
-function resolutionLabel(selection: ResolutionSelection): string {
-  if (selection === 'auto') return 'auto';
-  return selection === 'native' ? 'native' : `${selection}p`;
 }
 
 function framerateLabel(selection: FramerateSelection): string {

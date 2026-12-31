@@ -13,7 +13,7 @@ import { log } from '../../../lib/logger';
 import type { VoiceFrameHeader } from '../../../transport/wire';
 import type { AudioOutput } from '../../viewer/audioSink';
 import { loadOpus } from './opusDecoder';
-import { SpeakingTracker } from './speaking';
+import { SpeakingReporter } from './speaking';
 import { MAX_SPEAKER_VOLUME } from './voicePrefs';
 import {
   MAX_VOICE_SPEAKERS,
@@ -29,6 +29,7 @@ import {
   type PlayoutWorkletCommand,
   type PlayoutWorkletEvent,
 } from './voicePlayout';
+import { workletRegistrar } from './workletRegistrar';
 
 const SWEEP_INTERVAL_MS = 1000;
 // The self speaker's key (Hear yourself); Mumble sessions are unsigned.
@@ -54,20 +55,7 @@ export interface VoicePlayoutDeps {
   now: () => number;
 }
 
-const registered = new WeakMap<BaseAudioContext, Promise<void>>();
-
-// Registers the playout processor on a context, once.
-function addPlayoutModule(ctx: AudioContext): Promise<void> {
-  let p = registered.get(ctx);
-  if (!p) {
-    const url = URL.createObjectURL(new Blob([PLAYOUT_PROCESSOR_SOURCE], { type: 'application/javascript' }));
-    p = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
-    registered.set(ctx, p);
-    // A failed registration is retried by the next voice session.
-    p.catch(() => registered.delete(ctx));
-  }
-  return p;
-}
+const registerPlayoutWorklet = workletRegistrar(PLAYOUT_PROCESSOR_SOURCE);
 
 export function realPlayoutDeps(
   output: () => AudioOutput | null,
@@ -79,7 +67,7 @@ export function realPlayoutDeps(
       const out = output();
       if (!out) return null;
       const ctx = out.context;
-      await addPlayoutModule(ctx);
+      await registerPlayoutWorklet(ctx);
       const options: PlayoutProcessorOptions = { module };
       const node = new AudioWorkletNode(ctx, PLAYOUT_PROCESSOR_NAME, {
         numberOfInputs: 0,
@@ -121,8 +109,7 @@ export class VoicePlayout implements VoicePlaybackLike {
   // Each speaker in the worklet, and when they were last heard.
   private readonly speakers = new Map<number, number>();
   private selfAtMs: number | null = null;
-  private readonly speaking = new SpeakingTracker();
-  private speakingTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly speaking: SpeakingReporter;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private lastStats: PlayoutSpeakerStats[] = [];
   private disposed = false;
@@ -131,6 +118,10 @@ export class VoicePlayout implements VoicePlaybackLike {
     this.deps = deps;
     this.cb = cb;
     this.volumeFor = volumeFor;
+    this.speaking = new SpeakingReporter(
+      () => deps.now(),
+      (sessions) => cb.onSpeaking(sessions),
+    );
     this.sweepTimer = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
     void this.start();
   }
@@ -178,13 +169,9 @@ export class VoicePlayout implements VoicePlaybackLike {
     this.node = null;
     this.speakers.clear();
     this.selfAtMs = null;
-    if (this.speakingTimer !== null) clearTimeout(this.speakingTimer);
-    this.speakingTimer = null;
     // The fallback reports speaking from here on; nobody is left lit by a
     // tracker that has stopped.
-    const lit = this.speaking.speaking().length > 0;
-    this.speaking.clear();
-    if (lit) this.emitSpeaking();
+    if (this.speaking.clear()) this.cb.onSpeaking([]);
     try {
       this.fallback = this.deps.createFallback(this.cb);
     } catch (e) {
@@ -215,8 +202,7 @@ export class VoicePlayout implements VoicePlaybackLike {
     if (this.mode === 'fallback') return;
     const now = this.deps.now();
     const session = header.speaker;
-    if (this.speaking.frame(session, header.end, now)) this.emitSpeaking();
-    this.armSpeakingTimer();
+    this.speaking.frame(session, header.end, now);
     if (this.mode !== 'worklet') return;
     const bare = header.end && payload.length === 0;
     if (!this.speakers.has(session)) {
@@ -281,8 +267,6 @@ export class VoicePlayout implements VoicePlaybackLike {
     this.disposed = true;
     if (this.sweepTimer !== null) clearInterval(this.sweepTimer);
     this.sweepTimer = null;
-    if (this.speakingTimer !== null) clearTimeout(this.speakingTimer);
-    this.speakingTimer = null;
     this.speaking.clear();
     this.speakers.clear();
     this.selfAtMs = null;
@@ -316,24 +300,5 @@ export class VoicePlayout implements VoicePlaybackLike {
     } catch (e) {
       this.fallBack(e instanceof Error ? e.message : String(e));
     }
-  }
-
-  private armSpeakingTimer(): void {
-    if (this.speakingTimer !== null) clearTimeout(this.speakingTimer);
-    this.speakingTimer = null;
-    const due = this.speaking.nextExpiryMs();
-    if (due === null || this.disposed) return;
-    this.speakingTimer = setTimeout(
-      () => {
-        this.speakingTimer = null;
-        if (this.speaking.expire(this.deps.now())) this.emitSpeaking();
-        this.armSpeakingTimer();
-      },
-      Math.max(0, due - this.deps.now()),
-    );
-  }
-
-  private emitSpeaking(): void {
-    this.cb.onSpeaking(this.speaking.speaking());
   }
 }

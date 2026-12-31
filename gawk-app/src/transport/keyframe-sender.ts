@@ -37,6 +37,7 @@
 // newer keyframe is produced, its queued records shed, any write in progress
 // left to finish. It is never reset for its deltas' sake.
 
+import { concatChunks } from '../lib/bytes';
 import { log } from '../lib/logger';
 import { encodeKeyframeCarrierPrologue } from './wire';
 
@@ -377,7 +378,7 @@ export class KeyframeSender {
     if (kf.carrier) this.counters.carriersOpened++;
     kf.phase = 'writing';
     this.writing = kf;
-    const first = kf.carrier ? concatBytes(encodeKeyframeCarrierPrologue(), kf.msg) : kf.msg;
+    const first = kf.carrier ? concatChunks([encodeKeyframeCarrierPrologue(), kf.msg]) : kf.msg;
     writer.write(first).then(
       () => this.onHandedOver(kf, gen),
       (e: unknown) => this.onStreamError(kf, e, gen),
@@ -475,11 +476,4 @@ export class KeyframeSender {
     this.waiter = null;
     this.start(kf);
   }
-}
-
-function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(a.length + b.length);
-  out.set(a, 0);
-  out.set(b, a.length);
-  return out;
 }

@@ -9,6 +9,7 @@
 // that is not live.
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { pageHidden } from '../../../lib/visibility';
 import { cameraOf, useRoomStore } from '../../../state/roomStore';
 import { useBlockMatcher } from '../../report/useBlockMatcher';
 import { SELF_VIEW_LABEL, faceLabel } from './cameraCopy';
@@ -32,9 +33,9 @@ const FILL: CSSProperties = { display: 'block', width: '100%', height: '100%', o
 // True while the tab is in the background. Driven by the document's own
 // event, so a face closes and reopens on a real visibility change only.
 function useDocumentHidden(): boolean {
-  const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden');
+  const [hidden, setHidden] = useState(pageHidden);
   useEffect(() => {
-    const on = () => setHidden(document.visibilityState === 'hidden');
+    const on = () => setHidden(pageHidden());
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   }, []);

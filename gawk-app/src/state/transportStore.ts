@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
-import { getDevCertHashHex, getRelayCertHashes, getRelayUrl } from '../config';
+import { getDevCertHashHex, getRelayCertHashes, getRelayUrl, requiresPublishSecret } from '../config';
+import { normalizeCertHashes } from '../lib/certHashes';
 import { normalizeRelayOrigin } from '../lib/relayUrl';
 import { readStored, writeStored } from '../lib/storage';
 
@@ -44,21 +45,6 @@ export interface RelayServerEntry {
   certHashes?: string[];
   // Unknown fields are preserved on rewrite (forward compatibility).
   [key: string]: unknown;
-}
-
-// A hash list from a typed value ("a, b"), a stored array or a config array:
-// trimmed, lowercased, empties and repeats dropped. Not validated as hex
-// beyond that: a wrong hash fails the handshake, which is the one honest
-// signal (the routing parser is the strict one, for links).
-export function normalizeCertHashes(value: unknown): string[] {
-  const parts: unknown[] = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
-  const out: string[] = [];
-  for (const p of parts) {
-    if (typeof p !== 'string') continue;
-    const clean = p.trim().toLowerCase();
-    if (clean !== '' && !out.includes(clean)) out.push(clean);
-  }
-  return out;
 }
 
 // An entry's pinned hashes. The list is trusted only while its first hash
@@ -500,6 +486,19 @@ export function homeServerUrl(s: ResolutionInputs): string {
 export function resolvedUrlIsDefault(): boolean {
   const { serverUrl } = useTransportStore.getState();
   return normalizeRelayOrigin(serverUrl) === normalizeRelayOrigin(defaultServerUrl());
+}
+
+// Whether to ask for a publish secret before a publish, a room's screen
+// share or a call (docs/95 D3 b). The decision is per resolved server, not
+// per deployment: config.requirePublishSecret governs only the pinned
+// default; any other server asks exactly when its entry holds no secret.
+export function needsPublishSecret(): boolean {
+  const { publishSecret, resolvedSource } = useTransportStore.getState();
+  // A PoP a followed offer switched to (R74) runs gawk-relay's profile,
+  // which has no publish secret.
+  if (resolvedSource === 'pop') return false;
+  if (resolvedSource === 'default') return requiresPublishSecret();
+  return publishSecret === '';
 }
 
 export const useTransportStore = create<TransportSettingsState>((set, get) => {

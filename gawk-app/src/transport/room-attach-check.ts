@@ -8,6 +8,7 @@
 // the answer: a wrong secret costs nothing but the question.
 
 import { log } from '../lib/logger';
+import { closeQuietly } from './close';
 import { DialTimeoutError, dialWebTransport, webTransportInit } from './connection';
 
 // - 'ok': the relay took the secret.
@@ -34,11 +35,7 @@ export async function checkAttachSecret(opts: AttachCheckOptions, signal?: Abort
       signal,
     );
     wt.closed?.catch(() => {});
-    try {
-      wt.close();
-    } catch {
-      // already gone; the answer stands
-    }
+    closeQuietly(wt);
     return 'ok';
   } catch (e) {
     if (e instanceof DialTimeoutError) return 'unreachable';

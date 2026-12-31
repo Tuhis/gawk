@@ -7,11 +7,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import styles from './stage.module.css';
 import menuStyles from '../../../ui/ContextMenu.module.css';
-import voiceStyles from '../voice/voice.module.css';
-import { VolumeControl } from '../../../ui/VolumeControl';
 import { HIDE_CAMERA_LABEL, backToLabel, dockFacesLabel } from '../camera/cameraCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
-import { MAX_SPEAKER_VOLUME, loadSpeakerVolume } from '../voice/voicePrefs';
+import { SpeakerVolumeControl } from '../voice/SpeakerVolumeControl';
+import { useSpeakerVolume } from '../voice/useSpeakerVolume';
 import type { FaceHome, FaceMenuParts, StagePerson } from './stagePeople';
 import { BLOCK_PERSON_LABEL, REPORT_PERSON_LABEL } from '../../report/reportCopy';
 
@@ -44,12 +43,7 @@ export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggl
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x, y });
   const row = person.voice;
-  const [volume, setVolume] = useState(() => (row ? loadSpeakerVolume(row.mumbleName) : 1));
-  const [muted, setMuted] = useState(() => (row ? actions.isSpeakerMuted(row.mumbleName) : false));
-  const apply = (v: number, m: boolean) => {
-    if (row) actions.setSpeakerVolume(row.session, row.mumbleName, v, m);
-  };
-  const pct = Math.round(volume * 100);
+  const speakerVolume = useSpeakerVolume(row, actions);
 
   // Clamped into the viewport once its size is known.
   useLayoutEffect(() => {
@@ -101,40 +95,7 @@ export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggl
       }}
     >
       <span className={styles.faceMenuTitle}>{person.name}</span>
-      {parts.volume && row && (
-        <div className={voiceStyles.rowVolume}>
-          <VolumeControl
-            compact={false}
-            max={MAX_SPEAKER_VOLUME}
-            label={`Volume of ${row.label}`}
-            muteLabel={`Mute ${row.label} for you`}
-            unmuteLabel={`Unmute ${row.label}`}
-            volume={volume}
-            muted={muted}
-            onVolume={(v) => {
-              setVolume(v);
-              apply(v, muted);
-            }}
-            onMutedChange={(m) => {
-              setMuted(m);
-              apply(volume, m);
-            }}
-          />
-          <button
-            type="button"
-            className={voiceStyles.volumeValue}
-            data-boost={pct > 100 ? 'true' : 'false'}
-            aria-label={`${row.label} at ${pct}%: back to 100%`}
-            title="Back to 100%"
-            onClick={() => {
-              setVolume(1);
-              apply(1, muted);
-            }}
-          >
-            {pct}%
-          </button>
-        </div>
-      )}
+      {parts.volume && row && <SpeakerVolumeControl label={row.label} value={speakerVolume} />}
       {parts.cameraHidden !== null && (
         <button
           type="button"

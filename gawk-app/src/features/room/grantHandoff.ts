@@ -17,7 +17,7 @@
 //   p:<hex32>   R97 (docs/100 D4): an Ask to join pass, the room's answer to
 //               a Let in (or its RoomEvent Pass). Stashed by the app itself;
 //               a credential like the others, never logged.
-import { hashWithoutGrant, type Route } from '../../routing';
+import { stripHashParam, type Route } from '../../routing';
 
 export type RoomGrant =
   | { kind: 'creator'; tokenHex: string }
@@ -101,14 +101,7 @@ export function applyRouteGrant(route: Route): void {
   if (route.view !== 'room' || route.grant === null) return;
   const grant = parseGrant(route.grant);
   if (grant) stashGrant(route.code, grant);
-  if (typeof window === 'undefined') return;
-  const cleaned = hashWithoutGrant(window.location.hash);
-  if (cleaned === window.location.hash) return;
-  const url = `${window.location.pathname}${window.location.search}${cleaned}`;
-  try {
-    window.history.replaceState(window.history.state, '', url);
-  } catch {
-    // A history API that refuses (sandboxed iframes) leaves the grant in the
-    // URL for this load; the stash still made the join work.
-  }
+  // Left in the URL (a refusing history API), the stash still made the join
+  // work.
+  stripHashParam('rt');
 }

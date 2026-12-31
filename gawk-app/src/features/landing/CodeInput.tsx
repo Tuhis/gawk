@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import styles from './CodeInput.module.css';
-import { BROADCAST_ID_LENGTH, findBroadcastId, sanitizeBroadcastId } from '../../lib/broadcastId';
+import { findBroadcastId, sanitizeBroadcastId } from '../../lib/broadcastId';
+import { BROADCAST_ID_LENGTH } from '../../transport/wire';
 
 interface Props {
   value: string;

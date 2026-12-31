@@ -12,7 +12,7 @@
 // card) is the same hop without a nickname: App.tsx stashes the code here and
 // strips the parameter before the page mounts, so the room view asks for (or
 // remembers) the nickname as it does for any join.
-import { hashWithoutParam, type Route } from '../../routing';
+import { stripHashParam, type Route } from '../../routing';
 
 const KEY = 'gawk:room-return';
 
@@ -102,14 +102,7 @@ export function clearRoomRejoin(): void {
 export function applyRouteRoom(route: Route): void {
   if (route.view !== 'broadcaster' || route.room === null) return;
   stashRoomReturn({ code: route.room, nickname: undefined, source: 'link' });
-  if (typeof window === 'undefined') return;
-  const cleaned = hashWithoutParam(window.location.hash, 'room');
-  if (cleaned === window.location.hash) return;
-  const url = `${window.location.pathname}${window.location.search}${cleaned}`;
-  try {
-    window.history.replaceState(window.history.state, '', url);
-  } catch {
-    // A history API that refuses (sandboxed iframes) leaves the parameter in
-    // the URL; a reload then joins the room again, which is all it costs.
-  }
+  // Left in the URL (a refusing history API), a reload joins the room again,
+  // which is all it costs.
+  stripHashParam('room');
 }

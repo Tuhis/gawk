@@ -26,13 +26,12 @@ import { saveNickname } from './roomPrefs';
 import { useRoomStartHold } from './useRoomStartHold';
 import { stashGrant } from './grantHandoff';
 import { CALL_SECRET_NOTE, START_CALL_LABEL } from './roomCopy';
-import { needsSecret } from './screen/useRoomScreenShare';
 import { PublishSecretModal } from '../broadcaster/PublishPrompts';
 import { relayQuerySuffix } from '../../lib/shareLink';
-import { HOME } from '../../routing';
+import { HOME, replaceHash } from '../../routing';
 import { clearLobbyIntent } from './lobby/lobbyIntent';
 import { useRoomStore } from '../../state/roomStore';
-import { useTransportStore } from '../../state/transportStore';
+import { needsPublishSecret, useTransportStore } from '../../state/transportStore';
 import { bytesToHex } from '../../transport/connection';
 import type { RoomTarget } from '../../transport/room-session';
 
@@ -63,13 +62,9 @@ export function CallStarter() {
       done = true;
       const { code, creatorToken } = s.snapshot;
       if (creatorToken.length > 0) stashGrant(code, { kind: 'creator', tokenHex: bytesToHex(creatorToken) });
-      const hash = `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}`;
-      try {
-        window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`);
-      } catch {
-        // A history API that refuses (a sandboxed frame) leaves #/call in the
-        // address bar; the call itself is unaffected.
-      }
+      // Where the history API refuses, #/call stays in the address bar; the
+      // call itself is unaffected.
+      replaceHash(`#/room/${encodeURIComponent(code)}${relayQuerySuffix()}`);
     });
   }, []);
 
@@ -97,7 +92,7 @@ export function CallStarter() {
         onStart={(nickname, ask) => {
           if (nickname !== null) saveNickname(nickname);
           setStarted({ nickname, ask });
-          if (!needsSecret()) setTarget(callTarget(ask));
+          if (!needsPublishSecret()) setTarget(callTarget(ask));
         }}
       />
     );

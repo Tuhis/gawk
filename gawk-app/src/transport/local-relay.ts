@@ -7,6 +7,7 @@
 // session reader dispatches them here, and what to do about them is the
 // main thread's business (features/pop).
 
+import { readStreamBytes } from '../lib/bytes';
 import { log } from '../lib/logger';
 import {
   TYPE_LOCAL_RELAY_INFO,
@@ -47,38 +48,6 @@ export function parseLocalRelayEvent(msg: Uint8Array): LocalRelayEvent {
     : { kind: 'offer', offer: parseLocalRelayOffer(msg) };
 }
 
-// A whole uni stream, or null once it passes `limit` bytes (then cancelled).
-export async function readWholeStream(
-  stream: ReadableStream<Uint8Array>,
-  limit: number,
-): Promise<Uint8Array<ArrayBuffer> | null> {
-  const reader = stream.getReader();
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!value || value.length === 0) continue;
-      parts.push(value);
-      total += value.length;
-      if (total > limit) {
-        void reader.cancel().catch(() => {});
-        return null;
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) {
-    out.set(p, off);
-    off += p.length;
-  }
-  return out;
-}
-
 // For a session that reads no media (the room control session): every
 // server uni stream is read, bounded, and only 0x18/0x19 and, R100 (docs/103
 // D3), the relay's RelayIdentity (0x11) are dispatched. The rest are
@@ -104,7 +73,7 @@ export async function readLocalRelayStreams(
       const { value, done } = await reader.read();
       if (done || !value) break;
       tasks.push(
-        readWholeStream(value, LOCAL_RELAY_STREAM_MAX_BYTES).then(
+        readStreamBytes(value, LOCAL_RELAY_STREAM_MAX_BYTES).then(
           (buf) => {
             if (buf === null || buf.length < 2 || buf[0] !== WIRE_VERSION) return;
             if (buf[1] === TYPE_RELAY_IDENTITY) {

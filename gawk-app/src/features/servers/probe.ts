@@ -21,7 +21,9 @@ import {
   type LocalRelayOfferMessage,
   type RelayIdentityMessage,
 } from '../../transport/wire';
-import { isLocalRelayType, parseLocalRelayEvent, readWholeStream } from '../../transport/local-relay';
+import { readStreamBytes } from '../../lib/bytes';
+import { isLocalRelayType, parseLocalRelayEvent } from '../../transport/local-relay';
+import { closeQuietly } from '../../transport/close';
 import { openDatagramWriter, webTransportInit } from '../../transport/connection';
 
 export const PROBE_SAMPLES = 5;
@@ -120,11 +122,7 @@ export async function relayReachable(
   } catch {
     return false;
   } finally {
-    try {
-      wt?.close();
-    } catch {
-      // A transport that failed to open has nothing to close.
-    }
+    closeQuietly(wt);
   }
 }
 
@@ -146,11 +144,7 @@ export async function probeRelay(
   try {
     await withTimeout(wt.ready, opts.connectTimeoutMs ?? PROBE_CONNECT_TIMEOUT_MS);
   } catch {
-    try {
-      wt.close();
-    } catch {
-      // A transport that failed to open has nothing to close.
-    }
+    closeQuietly(wt);
     return { state: 'failed' };
   }
 
@@ -177,7 +171,7 @@ export async function probeRelay(
       for (let n = 0; n < PROBE_MAX_STREAMS; n++) {
         const { value: stream, done } = await streams.read();
         if (done || !stream) break;
-        const buf = await readWholeStream(stream, 4096);
+        const buf = await readStreamBytes(stream, 4096);
         if (buf === null || buf.length < 2) continue;
         try {
           if (buf[1] === TYPE_RELAY_IDENTITY && identity === null) {
@@ -238,11 +232,7 @@ export async function probeRelay(
     sleep(Math.max(0, PROBE_IDENTITY_DEADLINE_MS - (now() - readyAt))).then(() => null),
   ]);
 
-  try {
-    wt.close();
-  } catch {
-    // Already closed by the peer — the samples still stand.
-  }
+  closeQuietly(wt);
 
   if (rtts.length === 0) return { state: 'failed' };
   const sorted = [...rtts].sort((a, b) => a - b);

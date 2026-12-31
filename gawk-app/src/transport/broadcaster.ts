@@ -24,6 +24,7 @@ import {
   hardwareCeiling,
   resolveAutoFps,
   rungCapWidth,
+  roundDownToEven,
   type FramerateRung,
   type FramerateSelection,
   type ResolutionRung,
@@ -380,10 +381,6 @@ export interface BroadcastCallbacks {
   // R74: a PoP's LocalRelayInfo (0x18) or home's LocalRelayOffer (0x19),
   // once per transport session (features/pop decides what they mean).
   onLocalRelay?: (ev: LocalRelayEvent) => void;
-}
-
-function roundDownToEven(n: number): number {
-  return n - (n % 2);
 }
 
 export type BroadcastStartPhase = 'connect' | 'capture';

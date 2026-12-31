@@ -29,6 +29,7 @@
 
 import { log } from '../lib/logger';
 import { DialTimeoutError, bytesToHex, dialWebTransport, hexToBytes, webTransportInit } from './connection';
+import { closeQuietly } from './close';
 import { readLocalRelayStreams, type LocalRelayEvent } from './local-relay';
 import {
   RECONNECT_MAX_ATTEMPTS,
@@ -462,10 +463,7 @@ export class RoomSession {
   // client asks again once it is back (docs/80 §11.1 C4). False when there is
   // no connected session to send it on.
   sendVoiceJoin(): boolean {
-    const a = this.attempt;
-    if (!a || a.settled || !a.gotState) return false;
-    this.send({ kind: ROOM_COMMAND_VOICE_JOIN });
-    return true;
+    return this.sendJoined({ kind: ROOM_COMMAND_VOICE_JOIN });
   }
 
   // R89 (docs/93 D7): asks the home for a camera publish ticket, answered by
@@ -632,30 +630,18 @@ export class RoomSession {
       },
     );
     if (this.stopped) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       return;
     }
     let stream: WebTransportBidirectionalStream;
     try {
       stream = await wt.createBidirectionalStream();
     } catch (e) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       throw new RoomConnectError('refused', e instanceof Error ? e.message : String(e));
     }
     if (this.stopped) {
-      try {
-        wt.close();
-      } catch {
-        // already gone
-      }
+      closeQuietly(wt);
       return;
     }
     const sentCamera =
@@ -833,29 +819,11 @@ export class RoomSession {
       // R79's two voice events are out of sequence the same way (they go only
       // to voice-capable participants, so they cannot occupy a number). Both
       // are whole answers, not deltas — a ticket, a full roster snapshot — so
-      // they are delivered even while a resync is pending.
+      // they are delivered even while a resync is pending. The ones for the
+      // store (onEvent) share the last branch below.
       if (ev.kind === ROOM_EVENT_VOICE_TICKET) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         this.cb.onVoiceTicket?.(ev.voiceUrl, ev.voiceTicket.slice());
-        return;
-      }
-      if (ev.kind === ROOM_EVENT_VOICE_ROSTER_UPDATED) {
-        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
-        this.cb.onEvent(ev);
-        return;
-      }
-      // R91's VoicePrivacy (docs/95 D13) is the third: a whole answer of one
-      // bit, sent after every RoomState and on every change.
-      if (ev.kind === ROOM_EVENT_VOICE_PRIVACY) {
-        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
-        this.cb.onEvent(ev);
-        return;
-      }
-      // …and R91's VoiceListening (docs/95 OD15) the fourth: the whole set of
-      // listen-only participants, after a RoomState and on every change.
-      if (ev.kind === ROOM_EVENT_VOICE_LISTENING) {
-        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
-        this.cb.onEvent(ev);
         return;
       }
       // R89's three camera events (docs/93 §5.1) are out of sequence too, and
@@ -874,11 +842,6 @@ export class RoomSession {
       if (ev.kind === ROOM_EVENT_TELEMETRY_HELLO) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         this.cb.onTelemetryHello?.(ev.telemetryHello, ev.telemetryUrl);
-        return;
-      }
-      if (ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED) {
-        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
-        this.cb.onEvent(ev);
         return;
       }
       // R97's admission events (docs/100 D10) and the desktop share's (§5.11)
@@ -918,6 +881,14 @@ export class RoomSession {
         return;
       }
       if (
+        ev.kind === ROOM_EVENT_VOICE_ROSTER_UPDATED ||
+        // R91's VoicePrivacy (docs/95 D13): one bit, sent after every
+        // RoomState and on every change.
+        ev.kind === ROOM_EVENT_VOICE_PRIVACY ||
+        // R91's VoiceListening (docs/95 OD15): the whole set of listen-only
+        // participants, after a RoomState and on every change.
+        ev.kind === ROOM_EVENT_VOICE_LISTENING ||
+        ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED ||
         ev.kind === ROOM_EVENT_KNOCK_QUEUE ||
         ev.kind === ROOM_EVENT_KNOCK_ANSWERED ||
         ev.kind === ROOM_EVENT_ASK_TO_JOIN ||
@@ -968,11 +939,7 @@ export class RoomSession {
     }
     // The read loop can end with the session still open (a framing error),
     // and a reconnect must not leave it behind as a second participant.
-    try {
-      attempt.wt.close();
-    } catch {
-      // already closed
-    }
+    closeQuietly(attempt.wt);
     if (this.stopped) return;
     this.lastReason = reason;
 
@@ -1115,11 +1082,7 @@ export class RoomSession {
     } catch {
       // the stream is gone
     }
-    try {
-      a.wt.close();
-    } catch {
-      // already closed
-    }
+    closeQuietly(a.wt);
   }
 
   // ---- Writing -------------------------------------------------------------

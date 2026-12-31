@@ -12,18 +12,10 @@
 // parameter before the first render, so a copied link does not pass the
 // name on. The screen reads it once, on mount; a reload no longer has it,
 // which costs nothing once the name was confirmed (it is remembered).
-import { hashWithoutParam, type Route } from '../../routing';
+import { stripHashParam, type Route } from '../../routing';
 
 export function applyRouteNick(route: Route): void {
   if (route.view !== 'room' && route.view !== 'broadcaster') return;
-  if (typeof window === 'undefined') return;
-  const cleaned = hashWithoutParam(window.location.hash, 'nick');
-  if (cleaned === window.location.hash) return;
-  const url = `${window.location.pathname}${window.location.search}${cleaned}`;
-  try {
-    window.history.replaceState(window.history.state, '', url);
-  } catch {
-    // A history API that refuses (sandboxed iframes) leaves the name in the
-    // URL; it is only a prefill.
-  }
+  // A name left in the URL (a refusing history API) is only a prefill.
+  stripHashParam('nick');
 }

@@ -2,6 +2,8 @@
 // pipelines: connect (with dev-cert hash support), a datagram read loop,
 // and a write chain that serializes datagram sends.
 
+import { concatChunks } from '../lib/bytes';
+import { normalizeCertHashes } from '../lib/certHashes';
 import { log } from '../lib/logger';
 import {
   CARRIER_PROLOGUE_SIZE,
@@ -31,6 +33,7 @@ import {
   type DecoderConfigMessage,
   type TelemetryHelloMessage,
 } from './wire';
+import { closeQuietly, silenceClosed } from './close';
 import { closeOnPageExit } from './page-exit';
 import {
   LOCAL_RELAY_STREAM_MAX_BYTES,
@@ -98,11 +101,7 @@ export function webTransportInit(opts: ConnectOptions = {}): WebTransportOptions
     requireUnreliable: true,
     congestionControl: 'low-latency',
   };
-  const hashes: string[] = [];
-  for (const h of [...(opts.certHashHex ?? '').split(','), ...(opts.certHashes ?? [])]) {
-    const clean = h.trim().toLowerCase();
-    if (clean !== '' && !hashes.includes(clean)) hashes.push(clean);
-  }
+  const hashes = normalizeCertHashes([...(opts.certHashHex ?? '').split(','), ...(opts.certHashes ?? [])]);
   if (hashes.length > 0) {
     // The browser accepts the session if the presented certificate matches
     // ANY listed hash.
@@ -144,22 +143,6 @@ export function redactDialUrl(url: string): string {
 
 function abortError(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new DOMException('dial aborted', 'AbortError');
-}
-
-// For a session the dial never hands back (abandoned or refused): nobody else
-// holds it, so nobody else would observe its `closed` rejecting, and a refused
-// handshake rejects `closed` along with `ready`.
-function silenceClosed(wt: WebTransport): void {
-  void (wt.closed as Promise<unknown> | undefined)?.catch(() => {});
-}
-
-function abandon(wt: WebTransport): void {
-  silenceClosed(wt);
-  try {
-    wt.close();
-  } catch {
-    // a session that never opened may refuse close(); there is nothing to free
-  }
 }
 
 // Opens a WebTransport session, retrying unanswered handshakes on a fresh
@@ -204,6 +187,8 @@ export async function dialWebTransport(
       wt.ready.then(
         () => finish(() => resolve('ready')),
         (e: unknown) => {
+          // The dial never hands this session back, so nobody else would
+          // observe its `closed`, which rejects along with `ready`.
           silenceClosed(wt);
           finish(() => reject(e instanceof Error ? e : new Error(String(e))));
         },
@@ -213,7 +198,8 @@ export async function dialWebTransport(
       closeOnPageExit(wt);
       return wt;
     }
-    abandon(wt);
+    silenceClosed(wt);
+    closeQuietly(wt);
     if (outcome === 'aborted') throw abortError(signal!);
     left -= slice;
     if (left <= 0) throw new DialTimeoutError(url, budget);
@@ -242,11 +228,7 @@ export async function connectWebTransport(
   return wt;
 }
 
-export function bytesToHex(bytes: Uint8Array): string {
-  let out = '';
-  for (const b of bytes) out += b.toString(16).padStart(2, '0');
-  return out;
-}
+export { bytesToHex } from '../lib/bytes';
 
 export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
   const clean = hex.trim().toLowerCase();
@@ -429,6 +411,19 @@ async function readOneServerStream(
     }
     return true;
   };
+  // A small one-shot message, read to EOF. One past its limit is not
+  // cancelled: its parser gets what has come so far.
+  const readMessage = async (limit: number, handle: (msg: Uint8Array) => void, warning: string): Promise<void> => {
+    while (total <= limit) {
+      if (!(await readMore())) break;
+    }
+    try {
+      handle(concatChunks(chunks));
+    } catch (e) {
+      carrier.malformed++;
+      log.warn(warning, e);
+    }
+  };
 
   try {
     // Accumulate the two stream-kind bytes (they may span reads).
@@ -461,16 +456,11 @@ async function readOneServerStream(
       // A malformed hello costs telemetry for this session and nothing else —
       // it must never disturb the media path, so it is counted as malformed
       // and dropped like any other unreadable server stream.
-      for (;;) {
-        if (total > TELEMETRY_HELLO_SIZE) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onTelemetryHello?.(parseTelemetryHello(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('telemetry hello unreadable; this session will not report:', e);
-      }
+      await readMessage(
+        TELEMETRY_HELLO_SIZE,
+        (msg) => cb.onTelemetryHello?.(parseTelemetryHello(msg)),
+        'telemetry hello unreadable; this session will not report:',
+      );
       return;
     }
 
@@ -479,16 +469,11 @@ async function readOneServerStream(
       // leniently — a malformed endpoint costs only the advertised
       // destination (reporting stays on the configured URL), never the media
       // path.
-      for (;;) {
-        if (total > 5 + TELEMETRY_ENDPOINT_MAX_URL_LEN + 64) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onTelemetryEndpoint?.(parseTelemetryEndpoint(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('telemetry endpoint unreadable; reporting stays on the configured URL:', e);
-      }
+      await readMessage(
+        5 + TELEMETRY_ENDPOINT_MAX_URL_LEN + 64,
+        (msg) => cb.onTelemetryEndpoint?.(parseTelemetryEndpoint(msg)),
+        'telemetry endpoint unreadable; reporting stays on the configured URL:',
+      );
       return;
     }
 
@@ -496,32 +481,22 @@ async function readOneServerStream(
       // Fixed 5 bytes; read to EOF and parse strictly. Best-effort like the
       // hello: an unreadable capabilities message costs striping (and the
       // parity-level display) for this session, never the media path.
-      for (;;) {
-        if (total > RELAY_CAPABILITIES_SIZE) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onRelayCapabilities?.(parseRelayCapabilities(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('relay capabilities unreadable; striping stays unavailable:', e);
-      }
+      await readMessage(
+        RELAY_CAPABILITIES_SIZE,
+        (msg) => cb.onRelayCapabilities?.(parseRelayCapabilities(msg)),
+        'relay capabilities unreadable; striping stays unavailable:',
+      );
       return;
     }
 
     if (head1 === TYPE_SESSION_CLOSING) {
       // Fixed 6 bytes; read to EOF and parse strictly. An unreadable
       // notice costs only the reason shown for the close, never media.
-      for (;;) {
-        if (total > SESSION_CLOSING_SIZE) break;
-        if (!(await readMore())) break;
-      }
-      try {
-        cb.onSessionClosing?.(parseSessionClosing(concatChunks(chunks, total)));
-      } catch (e) {
-        carrier.malformed++;
-        log.warn('session closing notice unreadable:', e);
-      }
+      await readMessage(
+        SESSION_CLOSING_SIZE,
+        (msg) => cb.onSessionClosing?.(parseSessionClosing(msg)),
+        'session closing notice unreadable:',
+      );
       return;
     }
 
@@ -537,7 +512,7 @@ async function readOneServerStream(
         if (!(await readMore())) break;
       }
       try {
-        cb.onRelayIdentity?.(parseRelayIdentity(concatChunks(chunks, total)));
+        cb.onRelayIdentity?.(parseRelayIdentity(concatChunks(chunks)));
       } catch (e) {
         carrier.malformed++;
         log.warn('relay identity unreadable:', e);
@@ -557,7 +532,7 @@ async function readOneServerStream(
         if (!(await readMore())) break;
       }
       try {
-        const ev = parseLocalRelayEvent(concatChunks(chunks, total));
+        const ev = parseLocalRelayEvent(concatChunks(chunks));
         cb.onLocalRelay?.(ev);
       } catch (e) {
         carrier.malformed++;
@@ -578,7 +553,7 @@ async function readOneServerStream(
         }
         if (!(await readMore())) break;
       }
-      emitKeyframe(concatChunks(chunks, total), cb.onKeyframe);
+      emitKeyframe(concatChunks(chunks), cb.onKeyframe);
       return;
     }
 
@@ -594,7 +569,7 @@ async function readOneServerStream(
       }
     };
     try {
-      deliver(parser.push(concatChunks(chunks, total).subarray(CARRIER_PROLOGUE_SIZE)));
+      deliver(parser.push(concatChunks(chunks).subarray(CARRIER_PROLOGUE_SIZE)));
       for (;;) {
         const { value, done } = await reader.read();
         if (done) {
@@ -622,16 +597,6 @@ async function readOneServerStream(
   } finally {
     reader.releaseLock();
   }
-}
-
-function concatChunks(chunks: Uint8Array[], total: number): Uint8Array<ArrayBuffer> {
-  const data = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    data.set(c, offset);
-    offset += c.length;
-  }
-  return data;
 }
 
 function emitKeyframe(data: Uint8Array, onKeyframe: (kf: KeyframeStreamFrame) => void): void {

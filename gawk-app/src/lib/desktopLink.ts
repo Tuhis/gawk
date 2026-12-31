@@ -14,7 +14,7 @@
 // here guesses: a launch is fired and forgotten, and the screen always keeps
 // the browser path underneath.
 import { desktopHandoffEnabled } from '../config';
-import { hashWithoutParam, type Route } from '../routing';
+import { stripHashParam, type Route } from '../routing';
 import { detectClientIdentity } from '../transport/client-identity';
 import { readStored, writeStored } from './storage';
 
@@ -126,14 +126,7 @@ export function claimAutomaticHandoff(code: string): boolean {
 // prop from the route.
 export function applyRouteDesktop(route: Route): void {
   if (route.view !== 'broadcaster') return;
-  if (typeof window === 'undefined') return;
-  const cleaned = hashWithoutParam(window.location.hash, 'desktop');
-  if (cleaned === window.location.hash) return;
-  const url = `${window.location.pathname}${window.location.search}${cleaned}`;
-  try {
-    window.history.replaceState(window.history.state, '', url);
-  } catch {
-    // A history API that refuses (sandboxed iframes) leaves the parameter;
-    // a reload then asks for the app again, which is all it costs.
-  }
+  // Left in the URL (a refusing history API), a reload asks for the app
+  // again, which is all it costs.
+  stripHashParam('desktop');
 }

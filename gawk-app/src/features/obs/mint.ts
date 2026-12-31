@@ -12,6 +12,7 @@
 // would hold a QUIC connection to the relay until the tab closes.
 import { buildPublishUrl } from '../../transport/broadcaster';
 import { bytesToHex, connectWebTransport, type ConnectOptions } from '../../transport/connection';
+import { closeQuietly, silenceClosed } from '../../transport/close';
 import { readStreamBytes } from '../../lib/bytes';
 import {
   CLOSE_CODE_PUBLISH_MINTED,
@@ -56,15 +57,6 @@ export interface MintDeps {
   timeoutMs?: number;
 }
 
-function closeQuietly(wt: WebTransport): void {
-  void (wt.closed as Promise<unknown> | undefined)?.catch(() => {});
-  try {
-    wt.close();
-  } catch {
-    // Already closed (the relay's 4017 got there first): nothing to free.
-  }
-}
-
 export async function mintObsKey(serverUrl: string, opts: MintOptions = {}, deps: MintDeps = {}): Promise<ObsKey> {
   const connect = deps.connect ?? connectWebTransport;
   const timeoutMs = deps.timeoutMs ?? MINT_MESSAGE_TIMEOUT_MS;
@@ -84,7 +76,8 @@ export async function mintObsKey(serverUrl: string, opts: MintOptions = {}, deps
     return await readMintResult(wt, timeoutMs);
   } finally {
     // Success and failure share one teardown (CODE-REVIEW: error paths
-    // release what they acquired).
+    // release what they acquired). The relay's 4017 may have closed it first.
+    silenceClosed(wt);
     closeQuietly(wt);
   }
 }

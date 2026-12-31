@@ -16,6 +16,12 @@ export const FRAMERATE_RUNGS: readonly FramerateRung[] = ['native', 60, 30, 5];
 export type ResolutionSelection = 'auto' | ResolutionRung;
 export const RESOLUTION_SELECTIONS: readonly ResolutionSelection[] = ['auto', ...RESOLUTION_RUNGS];
 
+// As shown to people: "auto", "native", "1080p".
+export function resolutionLabel(selection: ResolutionSelection): string {
+  if (selection === 'auto') return 'auto';
+  return selection === 'native' ? 'native' : `${selection}p`;
+}
+
 // The framerate axis has the same shape. 'auto' resolves at probe time
 // (framerate-first, resolveAutoFps below) and never runtime-steps — auto
 // stepping is resolution-only.
@@ -25,6 +31,13 @@ export const FRAMERATE_SELECTIONS: readonly FramerateSelection[] = ['auto', ...F
 export interface TargetSize {
   width: number;
   height: number;
+}
+
+// Encoders typically want even dimensions; H.264 additionally wants
+// macroblock alignment. Rounding down to even keeps H.264 in the running
+// even when getDisplayMedia hands us weird sizes on some DPI/monitor combos.
+export function roundDownToEven(n: number): number {
+  return n - (n % 2);
 }
 
 function roundToEven(n: number): number {

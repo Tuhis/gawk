@@ -1,9 +1,6 @@
 import styles from './StatsPanel.module.css';
 import { usePipelineStore } from '../../../state/pipelineStore';
-
-function fmt(n: number, digits = 1): string {
-  return Number.isFinite(n) ? n.toFixed(digits) : '—';
-}
+import { fmt } from '../../../lib/format';
 
 export function StatsPanel() {
   const stats = usePipelineStore((s) => s.stats);

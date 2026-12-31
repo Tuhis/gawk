@@ -31,6 +31,7 @@ import { stashGrant } from '../room/grantHandoff';
 import { useRoomStartHold } from '../room/useRoomStartHold';
 import { loadNickname } from '../room/roomPrefs';
 import { relayQuerySuffix } from '../../lib/shareLink';
+import { replaceHash } from '../../routing';
 import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
 import { bytesToHex } from '../../transport/connection';
@@ -93,12 +94,8 @@ export function ObsRoomStarter() {
       const { code, creatorToken } = st.snapshot;
       if (creatorToken.length > 0) stashGrant(code, { kind: 'creator', tokenHex: bytesToHex(creatorToken) });
       writeObsArmed(code, true);
-      const hash = `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}`;
-      try {
-        window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`);
-      } catch {
-        // A sandboxed frame keeps #/broadcast/obs/room; the room is unaffected.
-      }
+      // A sandboxed frame keeps #/broadcast/obs/room; the room is unaffected.
+      replaceHash(`#/room/${encodeURIComponent(code)}${relayQuerySuffix()}`);
     });
   }, [base]);
 

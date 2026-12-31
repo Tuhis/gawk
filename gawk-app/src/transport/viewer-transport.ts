@@ -7,6 +7,7 @@
 
 import { getDvrBufferMs } from '../config';
 import { log } from '../lib/logger';
+import { closeQuietly } from './close';
 import type { LocalRelayEvent } from './local-relay';
 import {
   connectWebTransport,
@@ -732,11 +733,7 @@ export class LocalViewerTransport implements ViewerTransport {
     }
     this.timeSyncWriter = null;
     this.abort.abort();
-    try {
-      this.wt?.close();
-    } catch {
-      // already closed by the server — fine
-    }
+    closeQuietly(this.wt);
     this.wt = null;
   }
 }
@@ -793,10 +790,6 @@ class StripeLegSession {
       // a pending write may hold the lock — the session close ends it anyway
     }
     this.writer = null;
-    try {
-      this.wt.close();
-    } catch {
-      // already closed — fine
-    }
+    closeQuietly(this.wt);
   }
 }

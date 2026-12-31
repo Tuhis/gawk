@@ -12,6 +12,7 @@
 // - The tab's title says who waits only while the tab is hidden.
 
 import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import { pageHidden } from '../../../lib/visibility';
 import { useRoomStore } from '../../../state/roomStore';
 import { ROOM_COMMAND_ADMIT, ROOM_COMMAND_DECLINE, ROOM_REJECT_GONE, type RoomKnockEntry } from '../../../transport/wire';
 import type { RoomCommands } from '../useRoomSession';
@@ -54,10 +55,6 @@ function chimeContext(mixer: RoomAudioMixer | null): AudioContext | null {
   } catch {
     return null;
   }
-}
-
-function pageHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
 }
 
 export function useAdmission({ commandsRef, mixerRef }: Options): Admission {

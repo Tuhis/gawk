@@ -23,20 +23,19 @@ import roomStyles from '../room.module.css';
 import { Button } from '../../../ui/Button';
 import { IconButton } from '../../../ui/IconButton';
 import { CloseIcon, HeadphonesIcon, HeadphonesOffIcon, MicIcon, MicOffIcon } from '../../../ui/Icons';
-import { VolumeControl } from '../../../ui/VolumeControl';
 import { useRoomStore } from '../../../state/roomStore';
 import type { RoomParticipant, RoomState } from '../../../transport/wire';
 import { inVoice, micOff, useVoiceStore, type VoiceStoreState } from './voiceStore';
 import { mergeVoiceRoster, type VoiceRosterRow } from './voiceRoster';
 import {
-  MAX_SPEAKER_VOLUME,
-  loadSpeakerVolume,
   loadTalkModeChosen,
   holdToTalkLabel,
   pttKeyLabel,
   saveTalkModeChosen,
 } from './voicePrefs';
 import type { VoiceActions } from './useRoomVoice';
+import { useSpeakerVolume } from './useSpeakerVolume';
+import { SpeakerVolumeControl } from './SpeakerVolumeControl';
 import { useBlockMatcher } from '../../report/useBlockMatcher';
 import { BLOCKED_PERSON } from '../../report/reportCopy';
 import { voiceCaptureSupported } from './voiceCapture';
@@ -289,13 +288,9 @@ function RosterRow({
   // After the row, outside its volume button: the own row's Edit nickname.
   trailing?: ReactNode;
 }) {
-  const [volume, setVolume] = useState(() => loadSpeakerVolume(row.mumbleName));
-  // From the visit's mute set, not false: a person who reconnects to Mumble
-  // gets a new session and so a new row, and must still show as muted.
-  const [muted, setMuted] = useState(() => actions.isSpeakerMuted(row.mumbleName));
-  const apply = (v: number, m: boolean) => actions.setSpeakerVolume(row.session, row.mumbleName, v, m);
+  const speakerVolume = useSpeakerVolume(row, actions);
+  const { pct } = speakerVolume;
   const adjustable = canAdjust && !row.you;
-  const pct = Math.round(volume * 100);
   const main = (
     <>
       {/* OD14: speaking only for people in voice, worked out locally. */}
@@ -356,41 +351,7 @@ function RosterRow({
         )}
         {trailing}
       </div>
-      {adjustable && open && (
-        <div className={styles.rowVolume}>
-          <VolumeControl
-            compact={false}
-            max={MAX_SPEAKER_VOLUME}
-            label={`Volume of ${row.label}`}
-            muteLabel={`Mute ${row.label} for you`}
-            unmuteLabel={`Unmute ${row.label}`}
-            volume={volume}
-            muted={muted}
-            onVolume={(v) => {
-              setVolume(v);
-              apply(v, muted);
-            }}
-            onMutedChange={(m) => {
-              setMuted(m);
-              apply(volume, m);
-            }}
-          />
-          {/* The value is the way back to 100 %; amber while boosted. */}
-          <button
-            type="button"
-            className={styles.volumeValue}
-            data-boost={pct > 100 ? 'true' : 'false'}
-            aria-label={`${row.label} at ${pct}%: back to 100%`}
-            title="Back to 100%"
-            onClick={() => {
-              setVolume(1);
-              apply(1, muted);
-            }}
-          >
-            {pct}%
-          </button>
-        </div>
-      )}
+      {adjustable && open && <SpeakerVolumeControl label={row.label} value={speakerVolume} />}
     </li>
   );
 }

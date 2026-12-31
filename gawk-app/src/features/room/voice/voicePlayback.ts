@@ -56,7 +56,7 @@ import type { AudioBufferProfile, AudioChunk } from '../../../transport/audio-bu
 import type { VoiceFrameHeader } from '../../../transport/wire';
 import type { PlayoutSpeakerStats } from './voicePlayout';
 import { AudioSink, type AudioOutput } from '../../viewer/audioSink';
-import { SpeakingTracker } from './speaking';
+import { SpeakingReporter } from './speaking';
 import { VOICE_SAMPLE_RATE, VOICE_SEQ_UNIT_US } from './voiceCapture';
 import { MAX_SPEAKER_VOLUME } from './voicePrefs';
 
@@ -365,21 +365,22 @@ function newSpeaker(session: number, now: number, jitter: ArrivalJitter): Speake
 
 export class VoicePlayback implements VoicePlaybackLike {
   private readonly deps: VoicePlaybackDeps;
-  private readonly cb: VoicePlaybackCallbacks;
   private readonly volumeFor: (session: number) => number;
   private readonly speakers = new Map<number, Speaker>();
   private self: Speaker | null = null;
   // Each speaker's jitter, kept past their release (docs/80 D22's 10 s idle).
   private readonly jitters = new Map<number, ArrivalJitter>();
-  private readonly speaking = new SpeakingTracker();
-  private speakingTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly speaking: SpeakingReporter;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
 
   constructor(deps: VoicePlaybackDeps, cb: VoicePlaybackCallbacks, volumeFor: (session: number) => number) {
     this.deps = deps;
-    this.cb = cb;
     this.volumeFor = volumeFor;
+    this.speaking = new SpeakingReporter(
+      () => deps.now(),
+      (sessions) => cb.onSpeaking(sessions),
+    );
     this.sweepTimer = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
   }
 
@@ -391,8 +392,7 @@ export class VoicePlayback implements VoicePlaybackLike {
     if (this.disposed) return;
     const now = this.deps.now();
     const session = header.speaker;
-    if (this.speaking.frame(session, header.end, now)) this.emitSpeaking();
-    this.armSpeakingTimer();
+    this.speaking.frame(session, header.end, now);
 
     let sp = this.speakers.get(session);
     if (!sp && !(header.end && payload.length === 0)) sp = this.addSpeaker(session, now);
@@ -469,8 +469,6 @@ export class VoicePlayback implements VoicePlaybackLike {
     this.disposed = true;
     if (this.sweepTimer !== null) clearInterval(this.sweepTimer);
     this.sweepTimer = null;
-    if (this.speakingTimer !== null) clearTimeout(this.speakingTimer);
-    this.speakingTimer = null;
     for (const sp of [...this.speakers.values()]) this.release(sp);
     this.stopSelf();
     this.jitters.clear();
@@ -543,24 +541,5 @@ export class VoicePlayback implements VoicePlaybackLike {
       // already gone
     }
     sp.sink = null;
-  }
-
-  private armSpeakingTimer(): void {
-    if (this.speakingTimer !== null) clearTimeout(this.speakingTimer);
-    this.speakingTimer = null;
-    const due = this.speaking.nextExpiryMs();
-    if (due === null || this.disposed) return;
-    this.speakingTimer = setTimeout(
-      () => {
-        this.speakingTimer = null;
-        if (this.speaking.expire(this.deps.now())) this.emitSpeaking();
-        this.armSpeakingTimer();
-      },
-      Math.max(0, due - this.deps.now()),
-    );
-  }
-
-  private emitSpeaking(): void {
-    this.cb.onSpeaking(this.speaking.speaking());
   }
 }

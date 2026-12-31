@@ -114,6 +114,19 @@ export async function acquireDisplayStream(config: CaptureConfig): Promise<Displ
   }
 }
 
+// Stops a display grant after a failed start. A start that fails before the
+// session consumed the grant (a connect failure) would otherwise leave the
+// capture indicator on for a stream nobody owns; stopping tracks the session
+// already stopped is a no-op.
+export function releaseGrant(grant: Promise<DisplayStreamGrant>): void {
+  void grant.then(
+    ({ stream }) => {
+      for (const t of stream.getTracks()) t.stop();
+    },
+    () => {},
+  );
+}
+
 function restrictOwnAudioSupported(): boolean {
   try {
     const supported = navigator.mediaDevices.getSupportedConstraints?.() as

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFlash } from '../../lib/useFlash';
 
 const TOAST_MS = 4000;
 
@@ -7,11 +8,7 @@ export function useRoomToast() {
   // `note` is an optional second, quieter line (the copied-link note).
   const [toast, setToast] = useState<{ text: string; note?: string } | null>(null);
   // The room chip's "Copied" flash, like the stream code chip's.
-  const [linkCopied, setLinkCopied] = useState(false);
-  const linkCopiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (linkCopiedTimer.current !== null) clearTimeout(linkCopiedTimer.current);
-  }, []);
+  const [linkCopied, flashLinkCopied] = useFlash(1800);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((text: string, note?: string) => {
     setToast({ text, note });
@@ -21,11 +18,6 @@ export function useRoomToast() {
   const clearToast = useCallback(() => setToast(null), []);
   useEffect(() => () => {
     if (toastTimer.current !== null) clearTimeout(toastTimer.current);
-  }, []);
-  const flashLinkCopied = useCallback(() => {
-    setLinkCopied(true);
-    if (linkCopiedTimer.current !== null) clearTimeout(linkCopiedTimer.current);
-    linkCopiedTimer.current = setTimeout(() => setLinkCopied(false), 1800);
   }, []);
 
   return { toast, showToast, clearToast, linkCopied, flashLinkCopied };

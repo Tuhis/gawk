@@ -3,7 +3,7 @@
 // stream the viewer opens: one Report out, the write side closed, then one
 // ReportAck read to the end. The ack says only "received" (D5).
 
-import { readWholeStream } from './local-relay';
+import { readStreamBytes } from '../lib/bytes';
 import { REPORT_ACK_SIZE } from './wire';
 
 // Far past an ack's size: a relay that sends more is not answering a report.
@@ -18,7 +18,7 @@ export async function sendReportOnSession(wt: WebTransport, report: Uint8Array):
     const writer = stream.writable.getWriter();
     await writer.write(report);
     await writer.close();
-    return await readWholeStream(stream.readable, Math.max(REPORT_REPLY_MAX_BYTES, REPORT_ACK_SIZE));
+    return await readStreamBytes(stream.readable, Math.max(REPORT_REPLY_MAX_BYTES, REPORT_ACK_SIZE));
   } catch {
     return null;
   }
