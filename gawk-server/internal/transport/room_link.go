@@ -587,7 +587,7 @@ func newRoomVoucher(serverName, psk string, rootCAs *x509.CertPool) roomVoucher 
 			"?gen=" + strconv.FormatInt(gen, 10) + "&psk=" + url.QueryEscape(psk)
 		hr, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(string(body)))
 		if err != nil {
-			return err
+			return fmt.Errorf("wall home %s: %w", addr, withoutURL(err))
 		}
 		status, err := sendPodJSON(hc, hr)
 		if err != nil {
