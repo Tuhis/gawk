@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 
@@ -203,7 +204,8 @@ func (d *Document) Handler() http.Handler {
 // entry by entry, because that is what a browser sends after it has seen the
 // document more than once.
 func etagMatches(header, etag string) bool {
-	for _, candidate := range splitList(header) {
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.Trim(candidate, " \t")
 		if candidate == "*" || candidate == etag {
 			return true
 		}
@@ -214,26 +216,4 @@ func etagMatches(header, etag string) bool {
 		}
 	}
 	return false
-}
-
-func splitList(header string) []string {
-	out := []string{}
-	start := 0
-	for i := 0; i <= len(header); i++ {
-		if i < len(header) && header[i] != ',' {
-			continue
-		}
-		field := header[start:i]
-		for len(field) > 0 && (field[0] == ' ' || field[0] == '\t') {
-			field = field[1:]
-		}
-		for len(field) > 0 && (field[len(field)-1] == ' ' || field[len(field)-1] == '\t') {
-			field = field[:len(field)-1]
-		}
-		if field != "" {
-			out = append(out, field)
-		}
-		start = i + 1
-	}
-	return out
 }
