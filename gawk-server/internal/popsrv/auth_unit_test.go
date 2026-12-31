@@ -13,6 +13,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
@@ -177,10 +178,10 @@ func TestMemReservationsEdges(t *testing.T) {
 	if _, err := r.Reserve(ctx, "K7XQ2M", "", 0); err == nil {
 		t.Fatal("a reservation without a PoP name")
 	}
-	if got, _ := r.Reserve(ctx, "K7XQ2M", "a", 1); got != ReserveOK {
+	if got, _ := r.Reserve(ctx, "K7XQ2M", "a", 1); got != poplink.ReservedOK {
 		t.Fatal(got)
 	}
-	if got, _ := r.Reserve(ctx, "K7XQ2M", "a", 1); got != ReserveOK {
+	if got, _ := r.Reserve(ctx, "K7XQ2M", "a", 1); got != poplink.ReservedOK {
 		t.Fatalf("re-reserve at the limit = %q, want ok", got)
 	}
 	if err := r.Release(ctx, "K7XQ2M", "b"); err == nil {

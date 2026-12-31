@@ -249,7 +249,7 @@ func (c relayClient) attach(ctx context.Context, room, attachSecret, label strin
 	}
 	sent := false
 	for {
-		rec, err := readRecord(str)
+		rec, err := wire.ReadRoomRecord(str)
 		if err != nil {
 			return 0, fmt.Errorf("room session: %w", err)
 		}
@@ -297,25 +297,6 @@ func writeRecord(w io.Writer, msg []byte) error {
 	}
 	_, err = w.Write(rec)
 	return err
-}
-
-func readRecord(r io.Reader) ([]byte, error) {
-	var hdr [wire.RoomRecordHeaderSize]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return nil, err
-	}
-	n, err := wire.ParseRoomRecordLength(hdr[:])
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return nil, err
-	}
-	if len(buf) < 2 {
-		return nil, fmt.Errorf("room record of %d bytes", len(buf))
-	}
-	return buf, nil
 }
 
 // attachWithRetry retries an attach the relay could not take yet: the

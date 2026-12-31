@@ -15,6 +15,7 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
@@ -67,7 +68,7 @@ func TestAFailedStallStampSaysWhichWay(t *testing.T) {
 // is reserved for.
 func TestHubHooksReserveRoomCodesAndPoPIDs(t *testing.T) {
 	res := popsrv.NewMemReservations()
-	if got, err := res.Reserve(context.Background(), "K7XQ2M", "lan-party", 0); err != nil || got != popsrv.ReserveOK {
+	if got, err := res.Reserve(context.Background(), "K7XQ2M", "lan-party", 0); err != nil || got != poplink.ReservedOK {
 		t.Fatalf("Reserve = %q, %v", got, err)
 	}
 	reg := roomsrv.NewRegistry(roomsrv.Options{Broadcasts: noBroadcasts{}, Obfuscate: func(s string) string { return s }, Log: slog.New(slog.DiscardHandler)})

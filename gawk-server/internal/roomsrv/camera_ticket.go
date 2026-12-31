@@ -91,14 +91,7 @@ func MintCameraTicket(key []byte, t CameraTicket) ([]byte, error) {
 	b = append(b, t.Nonce[:]...)
 	b = binary.BigEndian.AppendUint64(b, t.Epoch)
 	b = binary.BigEndian.AppendUint64(b, uint64(t.Expiry.UnixMilli()))
-	return append(b, cameraTicketMAC(key, b)...), nil
-}
-
-func cameraTicketMAC(key, body []byte) []byte {
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte(cameraTicketDomain))
-	m.Write(body)
-	return m.Sum(nil)
+	return append(b, domainMAC(key, cameraTicketDomain, b)...), nil
 }
 
 // VerifyCameraTicket checks raw's MAC under key, that it is a ticket of
@@ -114,7 +107,7 @@ func VerifyCameraTicket(key, raw []byte, kind uint8, now time.Time) (CameraTicke
 		return CameraTicket{}, fmt.Errorf("%w: %d bytes", ErrCameraBadTicket, len(raw))
 	}
 	body, tag := raw[:len(raw)-sha256.Size], raw[len(raw)-sha256.Size:]
-	if !hmac.Equal(tag, cameraTicketMAC(key, body)) {
+	if !hmac.Equal(tag, domainMAC(key, cameraTicketDomain, body)) {
 		return CameraTicket{}, fmt.Errorf("%w: bad MAC", ErrCameraBadTicket)
 	}
 	// Past the MAC the bytes are our own, but parse defensively anyway.

@@ -28,15 +28,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 )
 
-// Schema names, from the shared contract package both this handler and
-// gawk-admin's relayscan compile against (docs/42 §4.5).
-const (
-	SchemaAdminBroadcasts = adminapi.SchemaBroadcasts
-	SchemaAdminConfig     = adminapi.SchemaConfig
-	SchemaAdminRooms      = adminapi.SchemaRooms
-	SchemaAdminPops       = adminapi.SchemaPops
-)
-
 // AdminOptions wires the admin routes. A nil *AdminOptions — or one whose
 // Auth reports no configured credential — leaves the routes UNREGISTERED, so
 // they 404 from the mux rather than 401ing: an unconfigured surface must be
@@ -104,7 +95,7 @@ func registerAdmin(mux *http.ServeMux, opts *AdminOptions) bool {
 				}
 			}
 			writeAdminJSON(w, log, adminapi.BroadcastsResponse{
-				Schema: SchemaAdminBroadcasts, Pod: opts.Pod, Broadcasts: rows,
+				Schema: adminapi.SchemaBroadcasts, Pod: opts.Pod, Broadcasts: rows,
 			})
 		})))
 	mux.Handle("GET /internal/admin/rooms",
@@ -116,7 +107,7 @@ func registerAdmin(mux *http.ServeMux, opts *AdminOptions) bool {
 			// Room kill/end verbs are absent for the same reason kill and ban
 			// are: the Room CR is the write path.
 			writeAdminJSON(w, log, adminapi.RoomsResponse{
-				Schema: SchemaAdminRooms, Pod: opts.Pod, Rooms: rows,
+				Schema: adminapi.SchemaRooms, Pod: opts.Pod, Rooms: rows,
 			})
 		})))
 	mux.Handle("GET /internal/admin/pops",
@@ -129,14 +120,14 @@ func registerAdmin(mux *http.ServeMux, opts *AdminOptions) bool {
 			}
 			// Revoke and Re-pair are absent too: the Pop CR is the write path.
 			writeAdminJSON(w, log, adminapi.PopsResponse{
-				Schema: SchemaAdminPops, Pod: opts.Pod, Pops: rows,
+				Schema: adminapi.SchemaPops, Pod: opts.Pod, Pops: rows,
 			})
 		})))
 	registerReportRoutes(mux, opts, log)
 	mux.Handle("GET /internal/admin/config",
 		opts.guard(log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeAdminJSON(w, log, adminConfigResponse{
-				Schema: SchemaAdminConfig, Pod: opts.Pod, Version: opts.Version,
+				Schema: adminapi.SchemaConfig, Pod: opts.Pod, Version: opts.Version,
 				Config: opts.Config.Sanitized(),
 			})
 		})))

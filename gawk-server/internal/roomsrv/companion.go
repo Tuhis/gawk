@@ -78,10 +78,12 @@ func MintShareTicket(key []byte, t ShareTicket) ([]byte, error) {
 	b = append(b, t.Nonce[:]...)
 	b = binary.BigEndian.AppendUint64(b, t.Epoch)
 	b = binary.BigEndian.AppendUint64(b, uint64(t.Expiry.UnixMilli()))
-	return append(b, shareMAC(key, shareTicketDomain, b)...), nil
+	return append(b, domainMAC(key, shareTicketDomain, b)...), nil
 }
 
-func shareMAC(key []byte, domain string, body []byte) []byte {
+// domainMAC is HMAC-SHA256(key, domain ‖ body), which signs camera tickets,
+// share tickets and companion keys, each under its own domain.
+func domainMAC(key []byte, domain string, body []byte) []byte {
 	m := hmac.New(sha256.New, key)
 	m.Write([]byte(domain))
 	m.Write(body)
@@ -94,7 +96,7 @@ func VerifyShareTicket(key, raw []byte, now time.Time) (ShareTicket, error) {
 		return ShareTicket{}, ErrForbidden
 	}
 	body, tag := raw[:len(raw)-sha256.Size], raw[len(raw)-sha256.Size:]
-	if !hmac.Equal(tag, shareMAC(key, shareTicketDomain, body)) || body[0] != shareTicketVersion {
+	if !hmac.Equal(tag, domainMAC(key, shareTicketDomain, body)) || body[0] != shareTicketVersion {
 		return ShareTicket{}, ErrForbidden
 	}
 	codeLen := int(body[1])
@@ -119,14 +121,14 @@ type companionNonce [companionNonceSize]byte
 // companionKey is nonce ‖ MAC(code, nonce)[:8]: verifiable by any pod of
 // the fleet without state.
 func companionKey(key []byte, code string, n companionNonce) []byte {
-	mac := shareMAC(key, companionKeyDomain, append([]byte(code+"\x00"), n[:]...))
+	mac := domainMAC(key, companionKeyDomain, append([]byte(code+"\x00"), n[:]...))
 	return append(append([]byte{}, n[:]...), mac[:wire.CompanionKeySize-companionNonceSize]...)
 }
 
 // claimKeyFor is the claim key a ShareHandoff hands the browser for the
 // companion with nonce n: the owner's proof after a reload (D23).
 func claimKeyFor(key []byte, code string, n companionNonce) (out [wire.ShareClaimKeySize]byte) {
-	copy(out[:], shareMAC(key, shareClaimDomain, append([]byte(code+"\x00"), n[:]...)))
+	copy(out[:], domainMAC(key, shareClaimDomain, append([]byte(code+"\x00"), n[:]...)))
 	return out
 }
 

@@ -62,12 +62,7 @@ func (r *Registry) CameraRoom(id string) (room string, ok bool) {
 // (docs/93 §5.2 step 8: the room's home ends a camera this way, never with
 // the operator's 4006). A publisher still live is closed with 4000. It reports whether a hub was removed.
 func (r *Registry) StopBroadcast(id string) bool {
-	normID, err := broadcastid.Normalize(id)
-	if err != nil {
-		return false
-	}
-	return r.removeBroadcast(normID, func(*broadcastHub) bool { return true },
-		true, uint32(wire.CloseCodeBroadcasterStopped), "broadcaster stopped")
+	return r.TerminateBroadcast(id, uint32(wire.CloseCodeBroadcasterStopped), "broadcaster stopped")
 }
 
 // ingestAllowed charges n publisher bytes against the hub's ingest cap and

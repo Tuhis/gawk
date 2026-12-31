@@ -12,22 +12,8 @@ import (
 func (r *Registry) CheckSubscribe(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-
-	normID, err := broadcastid.Normalize(id)
-	if err != nil {
-		return ErrNotFound
-	}
-	b, exists := r.hubs[normID]
-	if !exists {
-		return ErrNotFound
-	}
-	if b.externalSubsLocked() >= r.opts.MaxSubscribers {
-		return ErrFull
-	}
-	if r.opts.MaxTotalSubscribers > 0 && r.totalExternalSubsLocked() >= r.opts.MaxTotalSubscribers {
-		return ErrTotalSubscribers
-	}
-	return nil
+	_, err := r.admitLocked(id, false)
+	return err
 }
 
 // ErrInvalidSubscribe is returned by Subscribe for a SubscribeSpec that

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
@@ -30,7 +31,7 @@ func TestWirePopsInstallsTheModerationReach(t *testing.T) {
 	}
 	cfg := config.Config{Pops: true, PopsFile: path, Addr: ":4433"}
 	res := popsrv.NewMemReservations()
-	if got, _ := res.Reserve(context.Background(), "ABC234", "lan-party", 0); got != popsrv.ReserveOK {
+	if got, _ := res.Reserve(context.Background(), "ABC234", "lan-party", 0); got != poplink.ReservedOK {
 		t.Fatal(got)
 	}
 	m, err := wirePops(t.Context(), Wired{Env: &Env{}, Registry: r, Server: transport.New(cfg, r, nil, log, nil), Cfg: cfg,

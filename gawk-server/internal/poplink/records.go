@@ -49,9 +49,16 @@ const (
 	RefuseBudget  = "budget"
 	RefuseUnknown = "unknown"
 
-	ReservedOK       = "ok"
+	// Reserved results (docs/76 item 14).
+	//
+	// ReservedOK: the ID is now this PoP's reservation.
+	ReservedOK = "ok"
+	// ReservedConflict: the ID is taken (a home broadcast or any PoP's
+	// reservation); the PoP keeps the broadcast local-only.
 	ReservedConflict = "conflict"
-	ReservedLimit    = "limit"
+	// ReservedLimit: the PoP is at its spec.limits.maxBroadcasts; the
+	// broadcast stays party-only.
+	ReservedLimit = "limit"
 
 	// Bye reasons (docs/76 item 11): the console tells them apart, which
 	// close code 4006 alone cannot.

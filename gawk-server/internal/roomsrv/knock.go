@@ -89,24 +89,7 @@ func (r *Registry) AcquireKnockAddr(src netip.Addr) (release func(), err error) 
 	if !src.IsValid() || r.askOpts().MaxPerIP <= 0 {
 		return func() {}, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.knockAddrs[src] >= r.askOpts().MaxPerIP {
-		return nil, ErrKnockLimit
-	}
-	r.knockAddrs[src]++
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			if r.knockAddrs[src] <= 1 {
-				delete(r.knockAddrs, src)
-			} else {
-				r.knockAddrs[src]--
-			}
-		})
-	}, nil
+	return r.acquireAddr(r.knockAddrs, src, r.askOpts().MaxPerIP, ErrKnockLimit)
 }
 
 // CheckKnock is the registry's part of CONNECT /room/{code}/knock's gates,

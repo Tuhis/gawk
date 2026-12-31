@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -133,7 +132,7 @@ func containsAddr(ps []netip.Prefix, a netip.Addr) bool {
 func buildOffer(lp LinkedPop) (wire.LocalRelayOffer, bool) {
 	offer := wire.LocalRelayOffer{
 		Handle:   lp.UID,
-		Name:     truncateUTF8(lp.DisplayName, wire.MaxRelayIdentityNameLen),
+		Name:     poplink.TruncateUTF8(lp.DisplayName, wire.MaxRelayIdentityNameLen),
 		Validity: uint32(OfferValidity / time.Second),
 	}
 	if lp.NamedHost != "" {
@@ -188,18 +187,6 @@ func decodeHash(h string) ([32]byte, bool) {
 	}
 	copy(out[:], b)
 	return out, true
-}
-
-// truncateUTF8 cuts s to at most n bytes on a rune boundary.
-func truncateUTF8(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	s = s[:n]
-	for len(s) > 0 && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
-	}
-	return s
 }
 
 // offerMetrics are the pod's offer counters. They carry no PoP label: a

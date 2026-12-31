@@ -117,7 +117,7 @@ func (s *Subscriber) drainLeg() {
 	var scratch []byte
 	for dgram := range s.queue {
 		if !isCarrierMediaDatagram(dgram) {
-			s.sendSidebandDatagram(dgram)
+			s.sendDatagram(dgram)
 			continue
 		}
 		frameID, err := uplinkRecordFrameID(dgram)

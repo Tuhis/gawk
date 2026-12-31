@@ -3,13 +3,11 @@ package transport
 import (
 	"context"
 	"crypto/subtle"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -17,9 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
@@ -143,11 +138,7 @@ type cameraPoster func(ctx context.Context, addr, pathAndQuery string, body came
 // newCameraPoster is the room voucher's twin (room_link.go): same server
 // name, roots and PSK, HTTP/3 on the pod's listener.
 func newCameraPoster(serverName, psk string, rootCAs *x509.CertPool) cameraPoster {
-	tr := &http3.Transport{
-		TLSClientConfig: &tls.Config{ServerName: serverName, RootCAs: rootCAs},
-		QUICConfig:      &quic.Config{MaxIdleTimeout: edgeIdleTimeout, KeepAlivePeriod: edgeKeepAlive},
-	}
-	hc := &http.Client{Transport: tr, Timeout: cameraRPCTimeout}
+	hc := newPodHTTPClient(serverName, rootCAs, cameraRPCTimeout)
 	return func(ctx context.Context, addr, pathAndQuery string, body cameraRPC) (int, error) {
 		raw, err := json.Marshal(body)
 		if err != nil {
@@ -162,19 +153,11 @@ func newCameraPoster(serverName, psk string, rootCAs *x509.CertPool) cameraPoste
 		if err != nil {
 			return 0, err
 		}
-		hr.Header.Set("Content-Type", "application/json")
-		rsp, err := hc.Do(hr)
+		status, err := sendPodJSON(hc, hr)
 		if err != nil {
-			// The URL carries the PSK: never let it reach a log.
-			var ue *url.Error
-			if errors.As(err, &ue) {
-				err = ue.Err
-			}
 			return 0, fmt.Errorf("camera call to %s: %w", addr, err)
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(rsp.Body, 4096))
-		_ = rsp.Body.Close()
-		return rsp.StatusCode, nil
+		return status, nil
 	}
 }
 

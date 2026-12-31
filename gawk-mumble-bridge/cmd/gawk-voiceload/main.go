@@ -202,20 +202,6 @@ func writeRecord(w io.Writer, msg []byte) error {
 	return err
 }
 
-func readRecord(r io.Reader) ([]byte, error) {
-	var hdr [wire.RoomRecordHeaderSize]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return nil, err
-	}
-	n, err := wire.ParseRoomRecordLength(hdr[:])
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, n)
-	_, err = io.ReadFull(r, buf)
-	return buf, err
-}
-
 // join runs one participant's whole join: room session, VoiceJoin, ticket,
 // voice session, hello, and the first VoiceState that says connected.
 func join(ctx context.Context, tlsConf *tls.Config, relay, room, origin, nick string, received *atomic.Int64) (*participant, error) {
@@ -252,7 +238,7 @@ func join(ctx context.Context, tlsConf *tls.Config, relay, room, origin, nick st
 	var ticket []byte
 	for ticket == nil {
 		_ = ctl.SetReadDeadline(time.Now().Add(15 * time.Second))
-		rec, err := readRecord(ctl)
+		rec, err := wire.ReadRoomRecord(ctl)
 		if err != nil {
 			return fail(fmt.Errorf("waiting for a ticket: %w", err))
 		}
@@ -293,7 +279,7 @@ func join(ctx context.Context, tlsConf *tls.Config, relay, room, origin, nick st
 	}
 	for {
 		_ = vctl.SetReadDeadline(time.Now().Add(20 * time.Second))
-		rec, err := readRecord(vctl)
+		rec, err := wire.ReadRoomRecord(vctl)
 		if err != nil {
 			return fail(fmt.Errorf("waiting for the Mumble connection: %w", err))
 		}

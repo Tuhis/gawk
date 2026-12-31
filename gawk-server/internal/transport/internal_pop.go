@@ -54,11 +54,11 @@ func (s *Server) handleInternalPop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pop := r.PathValue("name")
-	if q.Has("leg") {
-		s.handleInternalPopLeg(w, r, pop, q)
-		return
+	leg, param := q.Has("leg"), "want"
+	if leg {
+		param = "leg"
 	}
-	id, err := broadcastid.Normalize(q.Get("want"))
+	id, err := broadcastid.Normalize(q.Get(param))
 	if err != nil || pop == "" {
 		s.metrics.Connection(route, metrics.OutcomeNotFound)
 		w.WriteHeader(http.StatusNotFound)
@@ -73,6 +73,10 @@ func (s *Server) handleInternalPop(w http.ResponseWriter, r *http.Request) {
 	if gen, err := strconv.ParseInt(q.Get("gen"), 10, 64); err != nil || gen != held {
 		s.metrics.Connection(route, metrics.OutcomeConflict)
 		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	if leg {
+		s.handleInternalPopLeg(w, r, h, pop, held, id)
 		return
 	}
 

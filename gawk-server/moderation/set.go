@@ -45,30 +45,12 @@ func (s *Set) Replace(all []Record) {
 	if s == nil {
 		return
 	}
-	ids := make(map[string]Record, len(all))
-	var root4, root6 *trieNode
+	next := NewSet()
 	for _, r := range all {
-		norm, err := Normalize(r)
-		if err != nil {
-			continue
-		}
-		switch norm.Target.Type {
-		case TargetBroadcastID:
-			ids[norm.Target.Value] = norm
-		case TargetIP:
-			p, err := ParsePrefix(norm.Target.Value)
-			if err != nil {
-				continue
-			}
-			if p.Addr().Is4() {
-				root4 = trieInsert(root4, p, norm)
-			} else {
-				root6 = trieInsert(root6, p, norm)
-			}
-		}
+		_ = next.Upsert(r)
 	}
 	s.mu.Lock()
-	s.ids, s.root4, s.root6 = ids, root4, root6
+	s.ids, s.root4, s.root6 = next.ids, next.root4, next.root6
 	s.mu.Unlock()
 }
 

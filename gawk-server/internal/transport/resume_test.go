@@ -326,3 +326,26 @@ func TestResumeUnknownIDWithTokenCreatesHub(t *testing.T) {
 		t.Errorf("tokenless unknown-ID claim status = %d, want 403", rsp.StatusCode)
 	}
 }
+
+// The derived keys are what every pod of a fleet signs and verifies with, so
+// a mixed-version fleet depends on these exact bytes.
+func TestDerivedKeysAreStable(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	rt := newResumeTokens(config.Config{ResumeTokenKey: key})
+	for _, tc := range []struct {
+		name string
+		got  []byte
+		want string
+	}{
+		{"camera", rt.CameraKey(), "04da86f971c30db85f525e6b99a9cf5ac654e0b4a2cecc44a03c31090f8b9494"},
+		{"share", rt.ShareKey(), "bd23de4eb1ebe21686bea4bc907795b4ef163d9a0ec2c7a89452d5ee11ca2321"},
+		{"pass", rt.PassKey(), "27b12a13fbe138ed8b399917471854d70cd92d87fabf93b51d249e5f41c82637"},
+	} {
+		if got := hex.EncodeToString(tc.got); got != tc.want {
+			t.Errorf("%s key = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}

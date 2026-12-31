@@ -343,20 +343,7 @@ func (u *popLegUpstream) Close() error { return u.sess.CloseWithError(0, "pop le
 
 // CloseError is webtransportUpstream.CloseError for a leg.
 func (u *popLegUpstream) CloseError() error {
-	t := time.NewTimer(closeErrorWait)
-	defer t.Stop()
-	select {
-	case <-u.sess.Context().Done():
-	case <-t.C:
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), closeErrorWait)
-	defer cancel()
-	for {
-		if _, err := u.sess.AcceptUniStream(ctx); err != nil {
-			return err
-		}
-	}
+	return sessionCloseError(u.sess, closeErrorWait)
 }
 
 // popLegStream is a leg's uni stream, metered; CancelRead stays reachable

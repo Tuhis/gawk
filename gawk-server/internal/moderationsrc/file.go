@@ -27,7 +27,7 @@ type fileSource struct {
 func startFile(ctx context.Context, path string, opts Options) error {
 	poll := opts.PollInterval
 	if poll <= 0 {
-		poll = defaultPoll
+		poll = filewatch.DefaultPoll
 	}
 	f := &fileSource{file: filewatch.New(path), sink: Sink{Set: opts.Set, OnAdded: opts.OnBanAdded}, log: opts.Log}
 

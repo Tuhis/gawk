@@ -5,7 +5,10 @@ package popclient
 // at runtime, in memory only, and LowerBudgets is how that reaches the
 // legs' admission (uplink.go, downlink.go) and the stats record.
 
-import "github.com/Tuhis/gawk/gawk-server/internal/config"
+import (
+	"github.com/Tuhis/gawk/gawk-server/internal/config"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
+)
 
 // LowerBudgets sets the console's lowered uplink and downlink budgets. A
 // zero field is the configured value; a field above the configured one
@@ -37,7 +40,7 @@ func (c *Client) hostDownlink() config.Budget {
 // set; zero is unlimited on the configured side.
 func lowered(configured, lower config.Budget) config.Budget {
 	return config.Budget{
-		Mbps:    lowerOf(configured.Mbps, lower.Mbps),
-		Streams: lowerOf(configured.Streams, lower.Streams),
+		Mbps:    poplink.LowerLimit(configured.Mbps, lower.Mbps),
+		Streams: poplink.LowerLimit(configured.Streams, lower.Streams),
 	}
 }

@@ -46,11 +46,7 @@ func (r *Registry) AdminStats() []AdminBroadcast {
 		} else {
 			row.ViewersGlobal = b.globalViewersLocked()
 		}
-		for s := range b.subs {
-			if !s.internal && !s.stripeLeg {
-				row.ViewersLocal++
-			}
-		}
+		row.ViewersLocal = b.externalHumansLocked()
 		if !b.publisherActive && !b.graceStart.IsZero() {
 			if rem := r.opts.BroadcastGrace - time.Since(b.graceStart); rem > 0 {
 				row.GraceRemainingSeconds = int(rem.Seconds())

@@ -87,7 +87,7 @@ func (f *fakeRoomSession) lost() {
 func (f *fakeRoomSession) relayRead(t *testing.T, within time.Duration) []byte {
 	t.Helper()
 	_ = f.relay.SetReadDeadline(time.Now().Add(within))
-	rec, err := readRoomRecord(f.relay)
+	rec, err := wire.ReadRoomRecord(f.relay)
 	if err != nil {
 		t.Fatalf("relay read: %v", err)
 	}

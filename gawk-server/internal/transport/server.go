@@ -1229,11 +1229,8 @@ func (s *Server) mintPublish(w http.ResponseWriter, r *http.Request, src request
 		return publishSlot{}, false
 	}
 
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection("publish", metrics.OutcomeUpgradeFailed)
-		s.log.Warn("publish upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden) // never an implicit 200
+	sess, ok := s.upgrade(w, r, "publish", "publish", http.StatusForbidden)
+	if !ok {
 		return publishSlot{}, false
 	}
 	// No ID exists yet on this path — which is precisely the shape the
@@ -1260,7 +1257,6 @@ func (s *Server) mintPublish(w http.ResponseWriter, r *http.Request, src request
 	// Cluster mode: create the fresh ID's origin Lease — where the
 	// cluster-wide MaxBroadcasts binds (the registry limit is per-pod). On
 	// rejection the hub goes into grace and is GC'd; nobody knows the ID.
-	var ok bool
 	if id, pub, ok = s.claimMint(r.Context(), sess, id, pub, cameraRoom, s.log); !ok {
 		return publishSlot{}, false
 	}

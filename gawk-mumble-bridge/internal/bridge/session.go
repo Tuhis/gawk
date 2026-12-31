@@ -3,7 +3,6 @@ package bridge
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -142,23 +141,6 @@ func (vs *voiceSession) refuse(label string, code uint32, reason string) {
 	vs.end(endCause{code: code, reason: reason})
 }
 
-// readRecord reads one room-record-framed message (uint16 length ‖ msg).
-func readRecord(r io.Reader) ([]byte, error) {
-	var hdr [wire.RoomRecordHeaderSize]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return nil, err
-	}
-	n, err := wire.ParseRoomRecordLength(hdr[:])
-	if err != nil {
-		return nil, err
-	}
-	msg := make([]byte, n)
-	if _, err := io.ReadFull(r, msg); err != nil {
-		return nil, err
-	}
-	return msg, nil
-}
-
 func (vs *voiceSession) run() {
 	s := vs.s
 	t := s.timings
@@ -179,7 +161,7 @@ func (vs *voiceSession) run() {
 	vs.str = str
 	vs.strMu.Unlock()
 	_ = str.SetReadDeadline(time.Now().Add(t.HelloTimeout))
-	rec, err := readRecord(str)
+	rec, err := wire.ReadRoomRecord(str)
 	_ = str.SetReadDeadline(time.Time{})
 	if err != nil {
 		if vs.ctx.Err() != nil {
@@ -719,7 +701,7 @@ func (vs *voiceSession) controlIn(c *mumble.Client, listenOnly bool) {
 	str := vs.str
 	vs.strMu.Unlock()
 	for {
-		msg, err := readRecord(str)
+		msg, err := wire.ReadRoomRecord(str)
 		if err != nil {
 			return
 		}

@@ -341,14 +341,9 @@ func (s *Subscriber) drain() {
 		return
 	}
 	for dgram := range s.queue {
-		if !s.chargeEgress(len(dgram)) {
+		if !s.sendDatagram(dgram) {
 			continue
 		}
-		if err := s.sender.SendDatagram(dgram); err != nil {
-			s.sendErrors.Add(1)
-			continue
-		}
-		s.egressDatagramBytes.Add(uint64(len(dgram)))
 		// Parity's share, counted where the bytes actually left. A SLICE of
 		// egressDatagramBytes: exposing it as another egress_bytes_total{kind}
 		// would look like a partition and double-count on sum.
@@ -374,7 +369,7 @@ func (s *Subscriber) drainReliable() {
 		// stay a *datagram* one: the audio carrier belongs to
 		// drainAudioSideband's goroutine, and writing it here would race.
 		if isAudioDatagram(dgram) {
-			s.sendSidebandDatagram(dgram)
+			s.sendDatagram(dgram)
 			continue
 		}
 		if rot := s.carRotations.Load(); rot != carSeen {
@@ -459,21 +454,23 @@ func isAudioDatagram(dgram []byte) bool {
 	return err == nil && (typ == wire.TypeAudioFrame || typ == wire.TypeAudioConfig)
 }
 
-// sendSidebandDatagram delivers a datagram over the unreliable datagram path
-// directly, bypassing the queue — byte-for-byte the normal drain's
-// per-datagram handling (bandwidth charge, send, egress + error counters).
-// Its callers: a DVR subscriber's control sideband, the VideoUndeliverable
-// notice (any mode), and the unreachable-safety-net for audio that somehow
-// reaches the reliable video drain.
-func (s *Subscriber) sendSidebandDatagram(dgram []byte) {
+// sendDatagram delivers a datagram over the unreliable datagram path:
+// bandwidth charge, send, egress + error counters. It reports whether the
+// datagram was sent. The normal drain sends every datagram with it; other
+// callers use it directly, bypassing the queue: a DVR subscriber's control
+// sideband, a carrier leg's non-media, the VideoUndeliverable notice (any
+// mode), and the unreachable-safety-net for audio that somehow reaches the
+// reliable video drain.
+func (s *Subscriber) sendDatagram(dgram []byte) bool {
 	if !s.chargeEgress(len(dgram)) {
-		return
+		return false
 	}
 	if err := s.sender.SendDatagram(dgram); err != nil {
 		s.sendErrors.Add(1)
-		return
+		return false
 	}
 	s.egressDatagramBytes.Add(uint64(len(dgram)))
+	return true
 }
 
 // evict closes an unreachable subscriber's session and removes it from the
