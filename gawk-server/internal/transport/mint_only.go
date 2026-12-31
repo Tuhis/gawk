@@ -79,33 +79,8 @@ func (s *Server) handleMintOnly(w http.ResponseWriter, r *http.Request, src requ
 		return
 	}
 
-	// The same two messages, built the same way, in the same order as the
-	// publish path's announce: clients dispatch them by wire type.
-	announceBytes, err := wire.AppendBroadcastAnnounce(nil, id)
-	if err != nil {
-		s.metrics.Connection("publish", metrics.OutcomeError)
-		s.log.Warn("failed to build broadcast announce bytes", "err", err)
-		sess.CloseWithError(500, "failed to build announce")
-		return
-	}
-	if err := sendUniMessage(sess, announceBytes); err != nil {
-		s.metrics.Connection("publish", metrics.OutcomeError)
-		s.log.Warn("failed to send broadcast announce", "err", err)
-		sess.CloseWithError(500, "failed to send announce")
-		return
-	}
-	// Never logged, like every resume token.
-	tokenBytes, err := wire.AppendResumeToken(nil, s.resume.mint(id))
-	if err != nil {
-		s.metrics.Connection("publish", metrics.OutcomeError)
-		s.log.Warn("failed to build resume token message", "err", err)
-		sess.CloseWithError(500, "failed to build resume token")
-		return
-	}
-	if err := sendUniMessage(sess, tokenBytes); err != nil {
-		s.metrics.Connection("publish", metrics.OutcomeError)
-		s.log.Warn("failed to send resume token", "err", err)
-		sess.CloseWithError(500, "failed to send resume token")
+	// Exactly what the publish path announces.
+	if !s.sendPublishCredentials(sess, id) {
 		return
 	}
 
