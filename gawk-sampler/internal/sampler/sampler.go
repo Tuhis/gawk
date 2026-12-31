@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -569,7 +570,7 @@ func (e *Engine) sample(ctx context.Context, b *broadcast) {
 	if k.NotModified {
 		e.mu.Lock()
 		if b.epoch == k.Epoch && b.lastScores != nil {
-			scores = cloneScores(b.lastScores)
+			scores = maps.Clone(b.lastScores)
 		}
 		e.mu.Unlock()
 		if scores == nil {
@@ -626,14 +627,6 @@ func (e *Engine) score(ctx context.Context, k relay.Keyframe, key string) (map[s
 	return scores, nil
 }
 
-func cloneScores(s map[string]float64) map[string]float64 {
-	out := make(map[string]float64, len(s))
-	for k, v := range s {
-		out[k] = v
-	}
-	return out
-}
-
 // apply records one sample in the broadcast's session and decides what to
 // POST: after every sample while tripped, once on the clear, and a retry of
 // a cleared POST that has not landed (D9).
@@ -654,7 +647,7 @@ func (e *Engine) apply(b *broadcast, k relay.Keyframe, scores map[string]float64
 	}
 	e.opts.Metrics.sampleKind(b.kind)
 	if !k.NotModified {
-		b.lastScores, b.etag = cloneScores(scores), k.ETag
+		b.lastScores, b.etag = maps.Clone(scores), k.ETag
 		e.opts.Metrics.sample("scored")
 	} else {
 		e.opts.Metrics.sample("unchanged")
