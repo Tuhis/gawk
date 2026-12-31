@@ -76,6 +76,7 @@ on:
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
+      - "tools/theme/**"
       - "tools/licenses/**"
       - "release-please-config.json"
       - ".github/workflows/android.yml"
@@ -94,6 +95,7 @@ on:
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
+      - "tools/theme/**"
       - "tools/licenses/**"
       - "release-please-config.json"
       - ".github/workflows/android.yml"
@@ -149,7 +151,7 @@ jobs:
             # Relay-only means the diff touches the relay and nothing the app
             # is built from. Anything unexpected runs everything.
             if grep -qE '^gawk-server/' <<<"$changed" && ! grep -qE \
-              '^(gawk-android/|gawk-rust-core/|gawk-server/wire/|assets/icon/|gawk-app/src/styles/global\.css$|gawk-broadcast-desktop/crates/ui/main\.slint$|tools/licenses/|release-please-config\.json$|\.github/workflows/android\.yml$|\.github/actions/android-container-setup/)' \
+              '^(gawk-android/|gawk-rust-core/|gawk-server/wire/|assets/icon/|gawk-app/src/styles/global\.css$|gawk-broadcast-desktop/crates/ui/main\.slint$|tools/(licenses|theme)/|release-please-config\.json$|\.github/workflows/android\.yml$|\.github/actions/android-container-setup/)' \
               <<<"$changed"; then
               app=false
             fi
