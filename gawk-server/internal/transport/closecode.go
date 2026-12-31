@@ -8,13 +8,20 @@ import (
 	"github.com/quic-go/webtransport-go"
 )
 
+// closingSession is what sessionCloseError needs of a session: a
+// *webtransport.Session, or a PoP leg behind its test seam.
+type closingSession interface {
+	Context() context.Context
+	AcceptUniStream(context.Context) (*webtransport.ReceiveStream, error)
+}
+
 // sessionCloseError returns the error a session closed with, waiting up to
 // wait for it to close; nil if it is still open then. A closed session's
 // stream map holds its close error (a *webtransport.SessionError when the
 // peer closed with a code); any streams still queued ahead of it are
 // accepted and dropped. The session's Context carries no cause, so this is
 // the one place the code can be read after the fact.
-func sessionCloseError(sess *webtransport.Session, wait time.Duration) error {
+func sessionCloseError(sess closingSession, wait time.Duration) error {
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
