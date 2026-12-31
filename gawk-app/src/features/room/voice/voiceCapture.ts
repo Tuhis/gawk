@@ -44,6 +44,7 @@ import {
 import { blockRms } from './talkGate';
 import { compileRnnoise, wasmSimdSupported } from './rnnoise';
 import { loadMicDeviceId, type NoiseMode } from './voicePrefs';
+import { workletRegistrar } from './workletRegistrar';
 
 export const VOICE_BITRATE_BPS = 40_000;
 export const VOICE_SAMPLE_RATE = VOICE_CAPTURE_RATE;
@@ -270,19 +271,7 @@ export function realCaptureDeps(): VoiceCaptureDeps {
   };
 }
 
-// Registered once per context: a second registration of the name throws.
-const registered = new WeakMap<BaseAudioContext, Promise<void>>();
-
-function registerCaptureWorklet(ctx: AudioContext): Promise<void> {
-  let p = registered.get(ctx);
-  if (!p) {
-    const url = URL.createObjectURL(new Blob([CAPTURE_PROCESSOR_SOURCE], { type: 'application/javascript' }));
-    p = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
-    p.catch(() => registered.delete(ctx));
-    registered.set(ctx, p);
-  }
-  return p;
-}
+const registerCaptureWorklet = workletRegistrar(CAPTURE_PROCESSOR_SOURCE);
 
 function micOpenError(e: unknown, what = 'opened'): VoiceError {
   const name = (e as { name?: string } | null)?.name;

@@ -57,3 +57,54 @@ export class SpeakingTracker {
     return [...this.lastFrameAt.keys()].sort((a, b) => a - b);
   }
 }
+
+// A SpeakingTracker with its timer: reports the speaking set on every
+// change, the holds that run out included.
+export class SpeakingReporter {
+  private readonly tracker = new SpeakingTracker();
+  private readonly now: () => number;
+  private readonly onSpeaking: (sessions: number[]) => void;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(now: () => number, onSpeaking: (sessions: number[]) => void) {
+    this.now = now;
+    this.onSpeaking = onSpeaking;
+  }
+
+  frame(session: number, end: boolean, nowMs: number): void {
+    if (this.tracker.frame(session, end, nowMs)) this.report();
+    this.arm();
+  }
+
+  // Forgets everyone and stops, reporting nothing. Returns whether anyone
+  // was speaking.
+  clear(): boolean {
+    this.stopTimer();
+    const lit = this.tracker.speaking().length > 0;
+    this.tracker.clear();
+    return lit;
+  }
+
+  private stopTimer(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private arm(): void {
+    this.stopTimer();
+    const due = this.tracker.nextExpiryMs();
+    if (due === null) return;
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        if (this.tracker.expire(this.now())) this.report();
+        this.arm();
+      },
+      Math.max(0, due - this.now()),
+    );
+  }
+
+  private report(): void {
+    this.onSpeaking(this.tracker.speaking());
+  }
+}
