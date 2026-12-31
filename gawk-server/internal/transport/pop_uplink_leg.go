@@ -37,17 +37,13 @@ const legCapsTimeout = 5 * time.Second
 // capsule to end the session, so its code (4013) is the one read.
 const legCloseGrace = time.Second
 
-// popLegSession is the slice of a WebTransport session a leg needs. A
+// popLegSession is the slice of a WebTransport session an uplink leg needs. A
 // poplink.Session from poplink.WrapSession has it (the promoted methods of
 // the wrapped *webtransport.Session); the narrow interface keeps the dialer
 // a test seam.
 type popLegSession interface {
-	SendDatagram([]byte) error
-	ReceiveDatagram(context.Context) ([]byte, error)
+	PopLegSession
 	OpenUniStream() (*webtransport.SendStream, error)
-	AcceptUniStream(context.Context) (*webtransport.ReceiveStream, error)
-	CloseWithError(code uint32, msg string) error
-	Context() context.Context
 }
 
 // PopLegOptions configures ServePopUplinkLeg.
