@@ -21,7 +21,7 @@
 //! without a relay; the integration suite runs the same code against the
 //! real one.
 
-use crate::relay::{BoxFuture, ServerStream, SessionClose, StartError};
+use crate::relay::{BoxFuture, ServerStream, SessionClose, StartError, parse_https};
 use crate::resume::{RESUME_WINDOW, ResumeBackoff};
 use crate::session::EngineEvent;
 use gawk_wire as wire;
@@ -927,14 +927,6 @@ pub fn call_dial_message(e: &StartError) -> String {
         429 => "This server has as many calls open as it allows. Try again in a moment.".into(),
         _ => room_dial_message(e),
     }
-}
-
-fn parse_https(relay_url: &str) -> Result<url::Url, String> {
-    let url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!("relay URL must be https, got {}", url.scheme()));
-    }
-    Ok(url)
 }
 
 /// The user-facing sentence for a refused room dial. The statuses are the

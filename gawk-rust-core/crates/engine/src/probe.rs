@@ -8,7 +8,7 @@
 //! session, a bad certificate and a relay that never echoes all mean the
 //! same thing to the broadcaster, and the window says it once.
 
-use crate::relay::RelaySession;
+use crate::relay::{RelaySession, parse_https};
 use gawk_wire as wire;
 use std::sync::Arc;
 use std::time::Duration;
@@ -72,10 +72,7 @@ pub enum ProbeResult {
 
 /// The `/echo` URL on a relay: the same origin, no query.
 pub fn echo_url(relay_url: &str) -> Result<String, String> {
-    let mut url = url::Url::parse(relay_url.trim()).map_err(|e| format!("bad relay URL: {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!("relay URL must be https, got {}", url.scheme()));
-    }
+    let mut url = parse_https(relay_url.trim())?;
     url.set_path("/echo");
     url.set_query(None);
     url.set_fragment(None);

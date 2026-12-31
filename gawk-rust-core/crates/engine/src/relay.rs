@@ -228,10 +228,7 @@ pub fn publish_url(
     secret: &str,
     resume_token_hex: &str,
 ) -> Result<String, String> {
-    let mut url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
-    if !matches!(url.scheme(), "https") {
-        return Err(format!("relay URL must be https, got {}", url.scheme()));
-    }
+    let mut url = parse_https(relay_url)?;
     if broadcast_id.is_empty() {
         url.set_path("/publish");
     } else {
@@ -251,16 +248,22 @@ pub fn publish_url(
     Ok(url.into())
 }
 
+/// Parses a relay URL; every relay URL must be https.
+pub(crate) fn parse_https(relay_url: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
+    if url.scheme() != "https" {
+        return Err(format!("relay URL must be https, got {}", url.scheme()));
+    }
+    Ok(url)
+}
+
 /// R94 (docs/98 D7): the publish URL of a room camera (docs/93 D7). The
 /// room's single-use camera ticket, lowercase hex, stands in for the
 /// publish secret, and nothing else of a stream's publish applies: no
 /// secret, no reclaim path, no resume token. It still names the client
 /// for the usage metrics, as every dial does.
 pub fn camera_publish_url(relay_url: &str, ticket_hex: &str) -> Result<String, String> {
-    let mut url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
-    if !matches!(url.scheme(), "https") {
-        return Err(format!("relay URL must be https, got {}", url.scheme()));
-    }
+    let mut url = parse_https(relay_url)?;
     if ticket_hex.is_empty() {
         return Err("a camera publish needs its ticket".into());
     }
