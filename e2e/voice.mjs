@@ -72,7 +72,7 @@
 // e2e/out/voice/ (gitignored). Assertions are flow-shaped — frames arrive,
 // states change — never latency numbers (docs/25 Decision 6).
 
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import net from 'node:net';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -81,6 +81,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { launcher, retryingPollers } from './harness.mjs';
 import { UdpBalancer } from './udp-lb.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -130,42 +131,8 @@ function fail(msg) {
   throw new Error(msg);
 }
 
-function launch(name, cmd, args, opts = {}) {
-  const logPath = join(OUT, `${name}.log`);
-  writeFileSync(logPath, `$ ${cmd} ${args.join(' ')}\n`);
-  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
-  const entry = { name, child, buf: '', exited: null };
-  const sink = (chunk) => {
-    entry.buf += chunk;
-    appendFileSync(logPath, chunk);
-  };
-  child.stdout.on('data', sink);
-  child.stderr.on('data', sink);
-  child.on('exit', (code, signal) => {
-    entry.exited = { code, signal };
-  });
-  children.push(entry);
-  return entry;
-}
-
-async function pollFor(fn, timeoutMs, everyMs, what) {
-  const deadline = Date.now() + timeoutMs;
-  let last;
-  while (Date.now() < deadline) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (e) {
-      last = e;
-    }
-    await sleep(everyMs);
-  }
-  fail(`timeout waiting for ${what}${last instanceof Error ? ` (${last.message})` : ''}`);
-}
-
-async function waitForHttp(url, timeoutMs, what) {
-  await pollFor(async () => (await fetch(url)).ok, timeoutMs, 200, what);
-}
+const launch = launcher(OUT, children);
+const { pollFor, waitForHttp } = retryingPollers(fail);
 
 function bin(name) {
   const p = join(BIN, name);

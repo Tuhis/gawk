@@ -39,7 +39,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
-import { PIN, chromePath, installFakeWebTransport, overflowAt, waitForHttp } from './voice-fake.mjs';
+import { chromePath } from './harness.mjs';
+import { PIN, installFakeWebTransport, overflowAt, waitForHttp } from './voice-fake.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, process.env.GAWK_E2E_OUT_DIR ?? 'out', 'voice-panel');

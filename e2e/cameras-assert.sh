@@ -69,24 +69,6 @@ if [ "${#PODS[@]}" -ne 2 ]; then
   exit 1
 fi
 
-# The supervised port-forward pattern of rooms-assert.sh, for its reasons.
-declare -A PORT
-forward() { # forward <pod> <local-port>
-  local pod=$1 port=$2 kid=
-  trap 'kill "$kid" 2>/dev/null; exit 0' TERM INT
-  while true; do
-    kubectl --cache-dir="$OUT/kubectl-cache-$pod" -n "$NS" port-forward "pod/$pod" "$port:2112" >/dev/null 2>"$OUT/forward-$pod.err" &
-    kid=$!
-    wait "$kid" 2>/dev/null || true
-    sleep 1
-  done
-}
-i=0
-for p in "${PODS[@]}"; do
-  PORT[$p]=$((21800 + i))
-  forward "$p" "${PORT[$p]}" &
-  i=$((i + 1))
-done
 BROWSER_PID=
 cleanup() {
   [ -n "$BROWSER_PID" ] && kill "$BROWSER_PID" 2>/dev/null || true
@@ -94,20 +76,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-CURL=(curl -sS --max-time 5 --retry 3 --retry-delay 1 --retry-connrefused)
-statusz() { "${CURL[@]}" -f "http://127.0.0.1:${PORT[$1]}/statusz"; }
-
-for p in "${PODS[@]}"; do
-  end=$((SECONDS + 60))
-  until curl -fs --max-time 3 -o /dev/null "http://127.0.0.1:${PORT[$p]}/healthz"; do
-    if [ "$SECONDS" -ge "$end" ]; then
-      echo "port-forward to $p (127.0.0.1:${PORT[$p]} -> 2112) never answered /healthz within 60s" >&2
-      exit 1
-    fi
-    sleep 1
-  done
-done
-echo "PASS: ops port-forwards ready on all ${#PODS[@]} pods (/healthz answered)"
+. "$E2E_DIR/ops-forwards.sh"
+open_ops_forwards 21800
 
 # The camera's row on one pod's /statusz in the given role, or null.
 # /statusz keys broadcasts by a per-process HMAC, so the camera is found by

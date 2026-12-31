@@ -67,52 +67,10 @@ if [ "${#PODS[@]}" -ne 2 ]; then
   exit 1
 fi
 
-# The supervised port-forward pattern of cluster-assert.sh / moderation-
-# assert.sh, for the same reasons — and doubly so here, where step 5 kills a
-# pod out from under its forward on purpose.
-declare -A PORT
-# Each supervised forward gets its OWN kubectl cache directory and counts
-# its respawns to stderr (PR #302 review): a forward that keeps dying
-# respawns kubectl every second, and those background processes racing
-# the foreground's writes to ~/.kube/cache/discovery is the leading
-# explanation for two runs in which kubectl lost the `rooms` resource — and
-# `pods` — mid-step. With a private cache they cannot touch it, and the
-# counter says whether the race was ever plausible.
-forward() { # forward <pod> <local-port>
-  local pod=$1 port=$2 kid= n=0
-  trap 'kill "$kid" 2>/dev/null; exit 0' TERM INT
-  while true; do
-    kubectl --cache-dir="$OUT/kubectl-cache-$pod" -n "$NS" port-forward "pod/$pod" "$port:2112" >/dev/null 2>"$OUT/forward-$pod.err" &
-    kid=$!
-    wait "$kid" 2>/dev/null || true
-    n=$((n + 1))
-    echo "[forward $pod] kubectl port-forward exited (respawn #$n): $(tail -n 1 "$OUT/forward-$pod.err" 2>/dev/null)" >&2
-    sleep 1
-  done
-}
-i=0
-for p in "${PODS[@]}"; do
-  PORT[$p]=$((21600 + i))
-  forward "$p" "${PORT[$p]}" &
-  i=$((i + 1))
-done
+# Step 5 kills a pod out from under its forward on purpose.
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
-
-CURL=(curl -sS --max-time 5 --retry 3 --retry-delay 1 --retry-connrefused)
-statusz() { "${CURL[@]}" -f "http://127.0.0.1:${PORT[$1]}/statusz"; }
-
-FORWARD_WAIT=60
-for p in "${PODS[@]}"; do
-  end=$((SECONDS + FORWARD_WAIT))
-  until curl -fs --max-time 3 -o /dev/null "http://127.0.0.1:${PORT[$p]}/healthz"; do
-    if [ "$SECONDS" -ge "$end" ]; then
-      echo "port-forward to $p (127.0.0.1:${PORT[$p]} -> 2112) never answered /healthz within ${FORWARD_WAIT}s" >&2
-      exit 1
-    fi
-    sleep 1
-  done
-done
-echo "PASS: ops port-forwards ready on all ${#PODS[@]} pods (/healthz answered)"
+. "$E2E_DIR/ops-forwards.sh"
+open_ops_forwards 21600
 
 fail() {
   echo "FAIL: $*" >&2
