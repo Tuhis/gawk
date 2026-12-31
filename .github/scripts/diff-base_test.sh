@@ -87,6 +87,19 @@ expect_base "push: a new branch has no base" "" push "" "" "$ZERO"
 expect_base "push: a before that is not here has no base" "" push "" "" "$(printf 'f%.0s' $(seq 40))"
 expect_base "workflow_dispatch: no base" "" workflow_dispatch "" "" ""
 
+# CI's clones are partial, and git downloads what a partial clone lacks. A
+# commit that a force-push removed is still on the server, as it is on GitHub.
+echo "push, in a partial clone:"
+git switch -q --detach "$A"
+GONE=$(commit gone.md)
+git switch -q main
+git config uploadpack.allowFilter true
+git config uploadpack.allowAnySHA1InWant true
+git clone -q --filter=blob:none "file://$T" "$T/partial"
+cd "$T/partial"
+expect_base "a before the server has and the clone lacks has no base" "" push "" "" "$GONE"
+expect_base "a before that is here is the base" "$A" push "" "" "$A"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
