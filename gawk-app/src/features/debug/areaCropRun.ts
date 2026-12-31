@@ -1,6 +1,6 @@
 // Runs the checks of #/debug/area-crop (docs/105 PA0) through the code a
 // broadcast uses: FramePreprocessor, the Encoder and its codec negotiation.
-import type { PixelRect, Size } from '../../media/area';
+import { shrunkArea, shrunkCaptureWidth, type PixelRect, type Size } from '../../media/area';
 import {
   BARS,
   findInside,
@@ -9,16 +9,20 @@ import {
   OUTSIDE,
   percentile,
   placements,
+  stampAge,
+  stampBits,
+  stampBlocks,
   verdictOf,
   worse,
   type CropResult,
   type Leak,
   type Pixels,
+  type Placement,
   type Verdict,
 } from '../../media/areaCropCheck';
 import { Encoder, probeHardwareSupport, type EncodedFrame, type EncoderConfigured } from '../../media/encoder';
-import { computeBitrate } from '../../media/ladder';
-import { FramePreprocessor, type AreaCrop } from '../../media/preprocess';
+import { computeBitrate, computeTargetSize, type ResolutionRung } from '../../media/ladder';
+import { cropDirect, FramePreprocessor, type AreaCrop } from '../../media/preprocess';
 import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../media/types';
 
 const PICTURES = 8; // per place
@@ -81,6 +85,7 @@ export function drawPicture(
   width: number,
   height: number,
   step: number,
+  stampMs?: number,
 ): void {
   const { x, y, width: w, height: h } = pictureInside(width, height);
   ctx.fillStyle = OUTSIDE;
@@ -93,6 +98,12 @@ export function drawPicture(
     if (to <= from) continue;
     ctx.fillStyle = BARS[Math.abs(i) % 2];
     ctx.fillRect(x + from, y, to - from, h);
+  }
+  if (stampMs === undefined) return;
+  const bits = stampBits(stampMs);
+  for (const [i, b] of stampBlocks({ x, y, width: w, height: h }).entries()) {
+    ctx.fillStyle = BARS[bits[i]];
+    ctx.fillRect(b.x, b.y, b.width + 1, b.height);
   }
 }
 
@@ -254,9 +265,57 @@ async function sendWhole(feed: FrameFeed): Promise<Leak> {
   return leak;
 }
 
-async function sendArea(feed: FrameFeed, crop: AreaCrop, inside: PixelRect): Promise<CropResult> {
+// A way to turn a captured frame into what the encoder gets.
+export interface Way {
+  name: string;
+  copies: boolean;
+  sizeOf(area: Size): Size;
+  // `cut` takes the frame. `direct` counts the ones made without a copy.
+  start(): { cut(frame: VideoFrame, area: PixelRect): VideoFrame | null; direct(): number };
+}
+
+// What a broadcast does, at a quality setting.
+export function broadcastWay(name: string, crop: AreaCrop, rung: ResolutionRung = 'native'): Way {
+  return {
+    name,
+    copies: crop === 'copy',
+    sizeOf: ({ width, height }) => computeTargetSize(width, height, rung) ?? { width, height },
+    start: () => {
+      const pre = new FramePreprocessor(crop);
+      pre.setTarget(rung, 'native');
+      return { cut: (frame, area) => pre.process(frame, { area }), direct: () => pre.getStats().directCrops };
+    },
+  };
+}
+
+// Not in a broadcast yet: cut without a copy, and the encoder scales.
+export function encoderScalesWay(name: string, rung: ResolutionRung): Way {
+  const sizeOf = ({ width, height }: Size) => computeTargetSize(width, height, rung) ?? { width, height };
+  return {
+    name,
+    copies: false,
+    sizeOf,
+    start: () => {
+      let direct = 0;
+      return {
+        cut: (frame, area) => {
+          const out = cropDirect(frame, area, sizeOf(area));
+          frame.close();
+          if (out) direct++;
+          return out;
+        },
+        direct: () => direct,
+      };
+    },
+  };
+}
+
+const COPY = broadcastWay('area, copy', 'copy');
+const DIRECT = broadcastWay('area, no copy', 'direct');
+
+async function sendArea(feed: FrameFeed, way: Way, groups: Placement[][]): Promise<CropResult> {
   const result: CropResult = {
-    crop,
+    way: way.name,
     encoders: '',
     pictures: 0,
     cut: 0,
@@ -268,26 +327,27 @@ async function sendArea(feed: FrameFeed, crop: AreaCrop, inside: PixelRect): Pro
   };
   // Each size negotiates on its own, and one may end up in software.
   const encoders: string[] = [];
-  for (const group of placements(inside)) {
-    const size = group[0].area;
+  for (const group of groups) {
+    const size = way.sizeOf(group[0].area);
     const chunks: EncodedFrame[] = [];
     let failure: Error | null = null;
     const encoder = newEncoder(await encoderConfig(size), chunks, (e) => (failure = e));
-    const pre = new FramePreprocessor(crop);
+    const cutter = way.start();
     const names = new Map<number, string>();
     try {
       const chosen = await encoder.configure();
       encoders.push(`${size.width}x${size.height} ${describeEncoder(chosen)}`);
       result.encoders = encoders.join(', ');
       let sent = 0;
-      await feed.each(`${crop}, ${group[0].name}`, (f) => {
+      let missed = 0;
+      await feed.each(`${way.name}, ${group[0].name}`, (f) => {
         if (failure) {
           f.close();
           throw failure;
         }
         const { name, area } = group[Math.floor(sent / PICTURES)];
-        const cut = pre.process(f, { area });
-        if (!cut) return false;
+        const cut = cutter.cut(f, area);
+        if (!cut) return ++missed >= PICTURES;
         if (encoder.encode(cut)) {
           names.set(cut.timestamp, name);
           sent++;
@@ -296,9 +356,9 @@ async function sendArea(feed: FrameFeed, crop: AreaCrop, inside: PixelRect): Pro
         return sent >= PICTURES * group.length;
       });
       result.sent += sent;
-      const cuts = pre.getStats().directCrops;
+      const cuts = cutter.direct();
       // Refused by a full encoder counts as cut but not as sent.
-      if (crop === 'copy' ? cuts === 0 : cuts >= sent) result.cut += sent;
+      if (way.copies ? cuts === 0 : cuts >= sent) result.cut += sent;
       await encoder.close();
       await decodeAll(chunks, async (f) => {
         result.pictures++;
@@ -325,6 +385,10 @@ export interface SourceInfo {
   format: string;
 }
 
+function describeSource(f: VideoFrame): SourceInfo {
+  return { size: `${f.displayWidth}x${f.displayHeight}`, coded: `${f.codedWidth}x${f.codedHeight}`, format: String(f.format) };
+}
+
 export interface LeakReport {
   source: SourceInfo;
   inside: PixelRect;
@@ -337,17 +401,13 @@ export interface LeakReport {
   why: string;
 }
 
-export async function checkLeaks(feed: FrameFeed, progress: (what: string) => void): Promise<LeakReport> {
+async function findPicture(feed: FrameFeed, progress: (what: string) => void): Promise<{ source: SourceInfo; inside: PixelRect }> {
   progress('Looking for the test picture');
   let inside: PixelRect | null = null;
   let source: SourceInfo | null = null;
   const until = performance.now() + 10_000;
   await feed.each('the test picture', (f) => {
-    source = {
-      size: `${f.displayWidth}x${f.displayHeight}`,
-      coded: `${f.codedWidth}x${f.codedHeight}`,
-      format: String(f.format),
-    };
+    source = describeSource(f);
     try {
       const found = findInside(pixelsOf(f));
       // Twice the same: the page may still be laying the picture out.
@@ -361,21 +421,30 @@ export async function checkLeaks(feed: FrameFeed, progress: (what: string) => vo
   if (!inside || !source) {
     throw new Error('the test picture is not on the screen you picked. Pick the screen this page is on, and keep the page visible');
   }
+  return { source, inside };
+}
+
+export async function checkLeaks(feed: FrameFeed, progress: (what: string) => void): Promise<LeakReport> {
+  const { source, inside } = await findPicture(feed, progress);
   progress('Sending the whole picture, to see that the check notices');
   const whole = await sendWhole(feed);
   progress('Cutting with a copy');
-  const copy = await sendArea(feed, 'copy', inside);
+  const copy = await sendArea(feed, COPY, placements(inside));
   progress('Cutting without a copy');
-  const direct = await sendArea(feed, 'direct', inside);
+  const direct = await sendArea(feed, DIRECT, placements(inside));
   return { source, inside, whole, broadcast: await broadcastEncoder(inside), copy, direct, ...verdictOf(whole, copy, direct) };
 }
 
 // ---- What each way costs ---------------------------------------------------
 
-export type Way = 'whole' | AreaCrop;
+export interface Spread {
+  p50: number | null;
+  p95: number | null;
+}
+const spreadOf = (values: number[]): Spread => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95) });
 
 export interface Timing {
-  way: Way;
+  way: string;
   size: string;
   encoder: string;
   arrivedFps: number;
@@ -383,22 +452,29 @@ export interface Timing {
   refused: number;
   // The page's own work per frame, and from handing a frame over to having it
   // encoded.
-  workMs: { p50: number | null; p95: number | null };
-  totalMs: { p50: number | null; p95: number | null };
+  workMs: Spread;
+  totalMs: Spread;
 }
 
 const WARM_UP_MS = 1000;
 
-async function timeWay(feed: FrameFeed, way: Way, area: PixelRect, forMs: number) {
-  const pre = new FramePreprocessor(way === 'whole' ? 'copy' : way);
+// What is timed: an area cut some way, or the whole capture.
+interface Case {
+  way: Way | null;
+  area: PixelRect;
+}
+const nameOf = (c: Case) => c.way?.name ?? 'whole capture';
+
+async function timeWay(feed: FrameFeed, { way, area }: Case, forMs: number) {
+  const cutter = way?.start();
   const arrived = new Map<number, number>();
   const work: number[] = [];
   const total: number[] = [];
   let encoder: Encoder | null = null;
   let chosen: EncoderConfigured | null = null;
   let failure: Error | null = null;
-  let size = { width: area.width, height: area.height };
-  if (way === 'whole') {
+  let size = way ? way.sizeOf(area) : { width: area.width, height: area.height };
+  if (!way) {
     await feed.each('the size', (f) => {
       size = { width: f.displayWidth - (f.displayWidth % 2), height: f.displayHeight - (f.displayHeight % 2) };
       f.close();
@@ -427,14 +503,14 @@ async function timeWay(feed: FrameFeed, way: Way, area: PixelRect, forMs: number
   try {
     chosen = await encoder.configure();
     begin = performance.now() + WARM_UP_MS;
-    await feed.each(`timing, ${way}`, (f) => {
+    await feed.each(`timing, ${way?.name ?? 'whole'}`, (f) => {
       const at = performance.now();
       last = at;
       if (failure) {
         f.close();
         throw failure;
       }
-      const cut = pre.process(f, way === 'whole' ? {} : { area });
+      const cut = cutter ? cutter.cut(f, area) : f;
       if (!cut) return false;
       arrived.set(cut.timestamp, at);
       const taken = encoder!.encode(cut);
@@ -462,32 +538,174 @@ function middle1080(inside: PixelRect): PixelRect | null {
   return { x: inside.x + even((inside.width - 1920) / 2), y: inside.y + even((inside.height - 1080) / 2), width: 1920, height: 1080 };
 }
 
-export async function timeWays(feed: FrameFeed, inside: PixelRect, progress: (what: string) => void, forMs = 2500): Promise<Timing[]> {
+export function timeWays(feed: FrameFeed, inside: PixelRect, progress: (what: string) => void): Promise<Timing[]> {
   const small = middle1080(inside);
-  const cases: { way: Way; area: PixelRect }[] = [
-    { way: 'whole', area: inside },
-    ...[inside, small].flatMap((area) => (area ? (['copy', 'direct'] as const).map((way) => ({ way, area })) : [])),
-  ];
+  return timeCases(feed, progress, [
+    { way: null, area: inside },
+    ...[inside, small].flatMap((area) => (area ? [COPY, DIRECT].map((way) => ({ way, area })) : [])),
+  ]);
+}
+
+async function timeCases(feed: FrameFeed, progress: (what: string) => void, cases: Case[], forMs = 2500): Promise<Timing[]> {
   const rounds: Awaited<ReturnType<typeof timeWay>>[][] = cases.map(() => []);
   // There and back, so a machine that warms up doesn't favour one of them.
   const order = [...cases.keys(), ...[...cases.keys()].reverse()];
   for (const [n, i] of order.entries()) {
     progress(`Timing ${n + 1} of ${order.length}`);
-    rounds[i].push(await timeWay(feed, cases[i].way, cases[i].area, forMs));
+    rounds[i].push(await timeWay(feed, cases[i], forMs));
   }
-  return cases.map(({ way }, i) => {
+  return cases.map((c, i) => {
     const r = rounds[i];
     const sum = (of: (x: (typeof r)[number]) => number) => r.reduce((n, x) => n + of(x), 0);
-    const spread = (values: number[]) => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95) });
     return {
-      way,
+      way: nameOf(c),
       size: `${r[0].size.width}x${r[0].size.height}`,
       encoder: describeEncoder(r[0].chosen),
       arrivedFps: sum((x) => x.measured) / sum((x) => x.seconds),
       encodedFps: sum((x) => x.encoded) / sum((x) => x.seconds),
       refused: sum((x) => x.refused),
-      workMs: spread(r.flatMap((x) => x.work)),
-      totalMs: spread(r.flatMap((x) => x.total)),
+      workMs: spreadOf(r.flatMap((x) => x.work)),
+      totalMs: spreadOf(r.flatMap((x) => x.total)),
     };
   });
+}
+
+// ---- An area wider than the quality setting --------------------------------
+
+// How old the captured pictures are when they arrive: what the browser spends
+// before gawk sees them, shrinking included. Reading a picture costs time, so
+// this runs on its own.
+async function captureAge(feed: FrameFeed, inside: PixelRect): Promise<Spread> {
+  const canvas = new OffscreenCanvas(inside.width, 8);
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  if (!ctx) throw new Error('no 2D canvas');
+  const blocks = stampBlocks(inside);
+  const ages: number[] = [];
+  const until = performance.now() + 2500;
+  await feed.each('the age of the pictures', (f) => {
+    const now = performance.now();
+    const middle = Math.floor(blocks[0].y + blocks[0].height / 2);
+    ctx.drawImage(f, inside.x, middle, inside.width, 8, 0, 0, inside.width, 8);
+    f.close();
+    const { data } = ctx.getImageData(0, 4, inside.width, 1);
+    const bits = blocks.map((b) => {
+      const i = Math.floor(b.x - inside.x + b.width / 2) * 4;
+      return data[i + 2] > data[i + 1] ? 1 : 0;
+    });
+    ages.push(stampAge(bits, now));
+    return now >= until;
+  });
+  return spreadOf(ages);
+}
+
+export interface WideReport {
+  source: SourceInfo;
+  inside: PixelRect;
+  // The first way: the encoder scales.
+  scaled: { copy: CropResult; direct: CropResult; verdict: Verdict; why: string };
+  nativeAge: Spread;
+  timings: Timing[];
+  // The second: the browser shrinks the capture. A string says why it couldn't
+  // be tried.
+  shrunk:
+    | {
+        askedWidth: number;
+        source: SourceInfo;
+        copy: CropResult;
+        direct: CropResult;
+        verdict: Verdict;
+        why: string;
+        age: Spread;
+        timings: Timing[];
+      }
+    | string;
+}
+
+const RUNG = 1080;
+const LONGEST = 1920;
+const TODAY = broadcastWay('today: copy, then scale', 'copy', RUNG);
+const ENCODER_SCALES = encoderScalesWay('A: encoder scales', RUNG);
+const SHRUNK_COPY = broadcastWay('shrunk capture, copy', 'copy');
+const SHRUNK_DIRECT = broadcastWay('B: shrunk capture', 'direct');
+
+export async function checkWide(
+  feed: FrameFeed,
+  track: MediaStreamTrack,
+  progress: (what: string) => void,
+): Promise<WideReport> {
+  const { source, inside } = await findPicture(feed, progress);
+  const native = await sizeNow(feed);
+  const captureWidth = shrunkCaptureWidth(inside, native, LONGEST);
+  if (captureWidth === null) {
+    throw new Error(`the area is only ${inside.width}x${inside.height} here, and nothing up to ${LONGEST} is shrunk. Use a wider screen, or maximise the window`);
+  }
+  // Nearly the whole inside, so the corners are wide areas too.
+  const groups = placements(inside, 0.93);
+
+  progress('Sending the whole picture, to see that the check notices');
+  const whole = await sendWhole(feed);
+  progress("Today's way: copy, then scale");
+  const copy = await sendArea(feed, TODAY, groups);
+  progress('A: the encoder scales');
+  const direct = await sendArea(feed, ENCODER_SCALES, groups);
+  const scaled = { copy, direct, ...verdictOf(whole, copy, direct) };
+  progress('How old the pictures are');
+  const nativeAge = await captureAge(feed, inside);
+  const cases: Case[] = [TODAY, ...(direct.sent > 0 ? [ENCODER_SCALES] : [])].map((way) => ({ way, area: inside }));
+  const timings = await timeCases(feed, progress, cases);
+  const report = { source, inside, scaled, nativeAge, timings };
+
+  progress('B: asking the browser for a smaller capture');
+  try {
+    await track.applyConstraints({ width: { max: captureWidth }, frameRate: { max: 60 } });
+  } catch (e) {
+    return { ...report, shrunk: `the browser refused: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  let small: Size | null = null;
+  let smallSource: SourceInfo | null = null;
+  const until = performance.now() + 5000;
+  await feed.each('the smaller capture', (f) => {
+    if (f.displayWidth < native.width) {
+      small = { width: f.displayWidth, height: f.displayHeight };
+      smallSource = describeSource(f);
+    }
+    f.close();
+    return small !== null || performance.now() > until;
+  });
+  if (!small || !smallSource) return { ...report, shrunk: `asked for ${captureWidth} wide, but the pictures kept their size` };
+  const mapped = (area: PixelRect) => {
+    const out = shrunkArea(area, native, small!);
+    if (!out) throw new Error('the shrunk area is empty');
+    return out;
+  };
+  const smallGroups = groups.map((g) => g.map((p) => ({ ...p, area: mapped(p.area) })));
+  const smallWhole = await sendWhole(feed);
+  const smallCopy = await sendArea(feed, SHRUNK_COPY, smallGroups);
+  progress('B: cutting from the smaller capture');
+  const smallDirect = await sendArea(feed, SHRUNK_DIRECT, smallGroups);
+  progress('How old the pictures are');
+  const [kx, ky] = [(small as Size).width / native.width, (small as Size).height / native.height];
+  const age = await captureAge(feed, { x: inside.x * kx, y: inside.y * ky, width: inside.width * kx, height: inside.height * ky });
+  return {
+    ...report,
+    shrunk: {
+      askedWidth: captureWidth,
+      source: smallSource,
+      copy: smallCopy,
+      direct: smallDirect,
+      ...verdictOf(smallWhole, smallCopy, smallDirect),
+      age,
+      timings: await timeCases(feed, progress, [{ way: SHRUNK_DIRECT, area: mapped(inside) }]),
+    },
+  };
+}
+
+async function sizeNow(feed: FrameFeed): Promise<Size> {
+  let size: Size | null = null;
+  await feed.each('the size', (f) => {
+    size = { width: f.displayWidth, height: f.displayHeight };
+    f.close();
+    return true;
+  });
+  return size!;
 }

@@ -4206,6 +4206,12 @@ jobs:
         working-directory: e2e
         env:
           GAWK_E2E_OUT_DIR: out-area-crop
+      - name: Run the wide-area check E2E (R102)
+        if: matrix.group == 'publish'
+        run: node run.mjs --area-crop-wide
+        working-directory: e2e
+        env:
+          GAWK_E2E_OUT_DIR: out-area-crop-wide
       # R40 CF7 (docs/71 D13): a relay with -screening-notice says so on the
       # publish session, and the web broadcaster shows the one line with no
       # server picker or probe involved. --browser-broadcast is the control.

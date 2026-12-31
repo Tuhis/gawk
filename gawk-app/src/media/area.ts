@@ -93,6 +93,34 @@ export function targetPixels(target: AreaTarget, source: Size): PixelRect | null
   return sameShape(target.source, source) ? areaPixels(target.rect, source) : null;
 }
 
+// ---- An area the browser shrinks (docs/105 §5.1) ---------------------------
+//
+// An area larger than the quality setting can be shrunk by asking the browser
+// for a smaller capture. Shrinking blends pixels across the area's edges, so
+// what is cut from the smaller capture starts a pixel further in.
+
+const SHRUNK_TRIM = 4;
+
+// The capture width at which the area's longer side comes out `longest`
+// pixels once trimmed; null when it already fits.
+export function shrunkCaptureWidth(area: Size, source: Size, longest: number): number | null {
+  const longer = Math.max(area.width, area.height);
+  if (longer <= longest) return null;
+  return Math.ceil((source.width * (longest + SHRUNK_TRIM)) / longer);
+}
+
+// The area in the smaller capture, on even pixels, with nothing blended from
+// outside. One size wherever it is moved. Null when nothing usable is left.
+export function shrunkArea(area: PixelRect, source: Size, shrunk: Size): PixelRect | null {
+  const axis = (start: number, length: number, from: number, to: number): [number, number] => [
+    Math.ceil(((start * to) / from + 1) / 2) * 2,
+    evenFloor((length * to) / from) - SHRUNK_TRIM,
+  ];
+  const [x, width] = axis(area.x, area.width, source.width, shrunk.width);
+  const [y, height] = axis(area.y, area.height, source.height, shrunk.height);
+  return width >= 2 && height >= 2 ? { x, y, width, height } : null;
+}
+
 // ---- The editor's edits, all in source pixels ----------------------------
 
 function minSize(source: Size): Size {

@@ -178,6 +178,14 @@ reports the raw video's size to the room's layout; it reports the area's.
   | Windows, NVIDIA, Chrome 159, 2560x1440 (2026-12-31) | Clean, on drawn and captured pictures, with about 1240x630 areas in hardware. The large area's encoder was not known to be hardware | 18.9 / 3.5 at 2252x1142, same unknown encoder |
   | Same, page fixed to ask for hardware (2026-12-31) | Clean, captured screen, 2252x1142 in hardware at 30 fps and 1238x628 at 60 | 32.7 / 5.1 at 2252x1142, 30.6 / 4.0 at 1920x1080; whole screen 6.4 |
 
+  An area over 1920 pixels wide is shrunk at the 1080p setting, which Auto
+  picks on that machine, and still takes the canvas. The page's third check
+  compares two ways out of that, neither in a broadcast yet: **A**, cut without
+  a copy and let the encoder scale, and **B**, ask the browser for a smaller
+  capture and cut from that. In headless Chromium, with a canvas standing in
+  for the screen, B gains nothing: the pictures keep all their pixels and only
+  their display size changes. A is clean there. Hardware is still to be checked.
+
   On that machine Chrome offers no hardware H.264 for 2252x1142 at 60 fps, and a
   broadcast of that size gets an encoder Chrome doesn't call hardware.
 

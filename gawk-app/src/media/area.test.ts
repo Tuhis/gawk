@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
+import { shrunkArea, shrunkCaptureWidth,
   areaFromPixels,
   areaPixels,
   drawArea,
@@ -122,5 +122,41 @@ describe('editing', () => {
     const hd = wideArea(HD);
     expect(hd.width).toBe(1280);
     expect(hd.height).toBe(720);
+  });
+});
+
+describe('an area the browser shrinks', () => {
+  const source = { width: 5120, height: 1440 };
+  const shrink = (area: { x: number; y: number; width: number; height: number }) => {
+    const width = shrunkCaptureWidth(area, source, 1920)!;
+    const shrunk = { width, height: Math.round((width * source.height) / source.width) };
+    return { shrunk, out: shrunkArea(area, source, shrunk)! };
+  };
+
+  it('leaves an area that fits alone', () => {
+    expect(shrunkCaptureWidth({ width: 1920, height: 1080 }, source, 1920)).toBeNull();
+  });
+
+  it.each([2000, 2252, 2560, 3000, 4999])('fills the limit from %i pixels, and one size wherever it is', (width) => {
+    const sizes = new Set<string>();
+    for (let x = 0; x + width <= source.width; x += 37) {
+      const area = { x, y: 100, width, height: 1100 };
+      const { shrunk, out } = shrink(area);
+      sizes.add(`${out.width}x${out.height}`);
+      expect(out.width).toBe(1920);
+      expect([out.x, out.y, out.width, out.height].every((n) => n % 2 === 0)).toBe(true);
+      // At least a pixel in from where the edges land.
+      const [kx, ky] = [shrunk.width / source.width, shrunk.height / source.height];
+      expect(out.x).toBeGreaterThanOrEqual(area.x * kx + 1);
+      expect(out.x + out.width).toBeLessThanOrEqual((area.x + area.width) * kx - 1 + 1e-6);
+      expect(out.y).toBeGreaterThanOrEqual(area.y * ky + 1);
+      expect(out.y + out.height).toBeLessThanOrEqual((area.y + area.height) * ky - 1 + 1e-6);
+    }
+    expect(sizes.size).toBe(1);
+  });
+
+  it('goes by the longer side', () => {
+    const tall = { width: 1400, height: 2400 };
+    expect(shrunkCaptureWidth(tall, { width: 1440, height: 2560 }, 1920)).toBe(Math.ceil((1440 * 1924) / 2400));
   });
 });

@@ -3,7 +3,7 @@
 // Runs between capture and encoder; capture always stays at native, and the
 // native framerate rung is never gated.
 
-import type { PixelRect } from './area';
+import type { PixelRect, Size } from './area';
 import { computeTargetSize, type FramerateRung, type ResolutionRung } from './ladder';
 
 // Timestamp-based frame gate. Maintains a virtual schedule (nextDueUs)
@@ -59,8 +59,9 @@ export type AreaCrop = 'copy' | 'direct';
 
 // `area` of a frame without a copy, or null when that can't be exact: the
 // frame is scaled or turned for display, a plane has no pixel at that corner,
-// or the browser refuses.
-export function cropDirect(frame: VideoFrame, area: PixelRect): VideoFrame | null {
+// or the browser refuses. `shown`: the size to present it at, for an encoder
+// that is to scale it.
+export function cropDirect(frame: VideoFrame, area: PixelRect, shown: Size = area): VideoFrame | null {
   const { rotation, flip } = frameOrientation(frame);
   const visible = frame.visibleRect;
   if (rotation !== 0 || flip || !visible) return null;
@@ -74,8 +75,8 @@ export function cropDirect(frame: VideoFrame, area: PixelRect): VideoFrame | nul
     out = new VideoFrame(frame, {
       timestamp: frame.timestamp,
       visibleRect: { x, y, width: area.width, height: area.height },
-      displayWidth: area.width,
-      displayHeight: area.height,
+      displayWidth: shown.width,
+      displayHeight: shown.height,
     });
   } catch {
     return null;

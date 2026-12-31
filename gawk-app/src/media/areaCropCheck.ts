@@ -4,7 +4,6 @@
 // middle: the "inside". A crop of the inside must decode without red. Every
 // way an encoder can ignore or misplace a crop brings some in.
 import type { PixelRect, Size } from './area';
-import type { AreaCrop } from './preprocess';
 
 export const OUTSIDE = 'rgb(210, 0, 0)';
 export const BARS = ['rgb(0, 170, 0)', 'rgb(0, 0, 190)'] as const;
@@ -78,10 +77,10 @@ export interface Placement {
 
 // What is cut in one go, all of one size so the encoder is set up once and the
 // area moves under it: the whole inside, then its four corners.
-export function placements(inside: PixelRect): Placement[][] {
+export function placements(inside: PixelRect, share = 0.55): Placement[][] {
   // Even, and not a multiple of 16, so the encoder has to pad.
   const part = (length: number) => {
-    const n = Math.floor((length * 0.55) / 2) * 2;
+    const n = Math.floor((length * share) / 2) * 2;
     return n % 16 === 0 ? n - 2 : n;
   };
   const width = part(inside.width);
@@ -133,7 +132,7 @@ export function measureLeak({ data, width, height }: Pixels): Leak {
 export const worse = (a: Leak, b: Leak): Leak => ({ red: Math.max(a.red, b.red), edge: Math.max(a.edge, b.edge) });
 
 export interface CropResult {
-  crop: AreaCrop;
+  way: string;
   // Every size cut, with the encoder it got.
   encoders: string;
   // Pictures decoded, and how many of them were cut the way asked.
@@ -173,4 +172,29 @@ export function percentile(values: readonly number[], p: number): number | null 
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+}
+
+// ---- The time a picture was drawn, written in it ---------------------------
+//
+// A row of blocks in the middle of the inside, blue for 1 and green for 0:
+// milliseconds, modulo 2^STAMP_BITS. It tells how old a captured picture is.
+
+const STAMP_BITS = 14;
+
+// One rectangle per bit, the lowest first.
+export function stampBlocks(inside: PixelRect): PixelRect[] {
+  const side = inside.width / (STAMP_BITS + 6);
+  const y = inside.y + inside.height / 2 - side / 2;
+  return Array.from({ length: STAMP_BITS }, (_, i) => ({ x: inside.x + (3 + i) * side, y, width: side, height: side }));
+}
+
+export function stampBits(ms: number): number[] {
+  const n = Math.floor(ms) % 2 ** STAMP_BITS;
+  return Array.from({ length: STAMP_BITS }, (_, i) => (n >> i) & 1);
+}
+
+export function stampAge(bits: readonly number[], nowMs: number): number {
+  const drawn = bits.reduce((n, bit, i) => n + bit * 2 ** i, 0);
+  const span = 2 ** STAMP_BITS;
+  return (((nowMs - drawn) % span) + span) % span;
 }

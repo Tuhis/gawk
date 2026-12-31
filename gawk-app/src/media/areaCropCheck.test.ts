@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PixelRect } from './area';
-import { findInside, measureLeak, NO_LEAK, percentile, placements, verdictOf, type CropResult, type Pixels } from './areaCropCheck';
+import { findInside, measureLeak, NO_LEAK, percentile, placements, stampAge, stampBits, verdictOf, type CropResult, type Pixels } from './areaCropCheck';
 
 const RED = [210, 0, 0];
 const GREEN = [0, 170, 0];
@@ -77,8 +77,8 @@ it('places every area inside, of one size per group, touching each corner', () =
 
 describe('verdictOf', () => {
   const seen = { red: 0.2, edge: 1 };
-  const result = (crop: 'copy' | 'direct', over: Partial<CropResult> = {}): CropResult => ({
-    crop, encoders: 'avc1 hardware', pictures: 40, cut: 40, sent: 40, wrongSize: 0, leak: NO_LEAK, worstAt: '', padding: null, ...over,
+  const result = (way: string, over: Partial<CropResult> = {}): CropResult => ({
+    way, encoders: 'avc1 hardware', pictures: 40, cut: 40, sent: 40, wrongSize: 0, leak: NO_LEAK, worstAt: '', padding: null, ...over,
   });
   const verdict = (direct: Partial<CropResult>, copy: Partial<CropResult> = {}, whole = seen) =>
     verdictOf(whole, result('copy', copy), result('direct', direct)).verdict;
@@ -108,4 +108,9 @@ it('percentile', () => {
   expect(percentile([], 0.5)).toBeNull();
   expect(percentile([3, 1, 2], 0.5)).toBe(2);
   expect(percentile([1, 2, 3, 4], 0.95)).toBe(4);
+});
+
+it('reads back how old a stamped picture is, across the wrap', () => {
+  expect(stampAge(stampBits(1234.9), 1300)).toBe(66);
+  expect(stampAge(stampBits(16380), 16390)).toBe(10);
 });

@@ -304,6 +304,11 @@ encoder is made to ignore the crop, it must fail and keep the switch locked.
 Then the `--part-of-screen` pass runs again with the switch on, and checks that
 every picture really was cut without a copy.
 
+`--area-crop-wide` drives the page's third check: an area over 1920 pixels wide
+sent at 1080p, by today's copy, by letting the encoder scale (A) and from a
+smaller capture (B). A must pass, and fail with the encoder that ignores the
+crop.
+
 ## Screening notice (R40)
 
 ```sh

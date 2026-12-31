@@ -13,7 +13,7 @@ import { acquireDisplayStream, startCapture, stopCapture, type CaptureHandle } f
 import type { CropResult } from '../../media/areaCropCheck';
 import { areaCaptureConfig, DEFAULT_CAPTURE_CONFIG } from '../../media/types';
 import { areaCropSetting, setAreaCrop } from '../../state/areaCrop';
-import { checkLeaks, drawPicture, FrameFeed, timeWays, type LeakReport, type Timing } from './areaCropRun';
+import { checkLeaks, checkWide, drawPicture, FrameFeed, timeWays, type LeakReport, type Spread, type Timing, type WideReport } from './areaCropRun';
 import styles from './debug.module.css';
 
 const VERDICTS = {
@@ -23,13 +23,13 @@ const VERDICTS = {
   inconclusive: 'NO ANSWER: the check did not work',
 } as const;
 
-const WAYS = { whole: 'whole screen', copy: 'area, copy', direct: 'area, no copy' } as const;
+const NAME = 24;
 const percent = (n: number) => `${(n * 100).toFixed(2)} %`;
 const ms = (n: number | null) => (n === null ? '-' : n.toFixed(1)).padStart(6);
 
 function cropLine(r: CropResult): string {
   const padding = r.padding === null ? 'not readable' : percent(r.padding);
-  return `${WAYS[r.crop].padEnd(14)} ${r.pictures}/${r.sent} pictures, outside ${percent(r.leak.red)}, reddest edge ${percent(r.leak.edge)}, hidden padding ${padding}`;
+  return `${r.way.padEnd(NAME)} ${r.pictures}/${r.sent} pictures, outside ${percent(r.leak.red)}, reddest edge ${percent(r.leak.edge)}, hidden padding ${padding}`;
 }
 
 function leakLines(title: string, r: LeakReport): string[] {
@@ -48,8 +48,34 @@ function timingLines(timings: Timing[]): string[] {
     'Cost, in ms (middle / slowest 5 %):',
     ...timings.map(
       (t) =>
-        `  ${WAYS[t.way].padEnd(14)} ${t.size.padEnd(10)} ${t.encoder}  in the page ${ms(t.workMs.p50)} /${ms(t.workMs.p95)}  until encoded ${ms(t.totalMs.p50)} /${ms(t.totalMs.p95)}  ${t.arrivedFps.toFixed(0)} fps in, ${t.encodedFps.toFixed(0)} encoded, ${t.refused} refused`,
+        `  ${t.way.padEnd(NAME)} ${t.size.padEnd(10)} ${t.encoder}  in the page ${ms(t.workMs.p50)} /${ms(t.workMs.p95)}  until encoded ${ms(t.totalMs.p50)} /${ms(t.totalMs.p95)}  ${t.arrivedFps.toFixed(0)} fps in, ${t.encodedFps.toFixed(0)} encoded, ${t.refused} refused`,
     ),
+  ];
+}
+
+const aged = (label: string, a: Spread) =>
+  `  ${label.padEnd(NAME)} pictures are ${ms(a.p50).trim()} / ${ms(a.p95).trim()} ms old on arrival (middle / oldest 5 %)`;
+
+function wideLines(r: WideReport): string[] {
+  const part = (title: string, p: { copy: CropResult; direct: CropResult; verdict: keyof typeof VERDICTS; why: string }) => [
+    `${title}: ${VERDICTS[p.verdict]} (${p.why})`,
+    `  encoders tested: ${p.direct.encoders}`,
+    `  ${cropLine(p.copy)}`,
+    `  ${cropLine(p.direct)}`,
+  ];
+  const s = r.shrunk;
+  return [
+    `Wide area: ${r.inside.width}x${r.inside.height} of ${r.source.size}, coded ${r.source.coded}, ${r.source.format}, sent at 1080p`,
+    ...part('Wide area, A (the encoder scales)', r.scaled),
+    ...(typeof s === 'string'
+      ? [`Wide area, B (a smaller capture): NOT POSSIBLE: ${s}`]
+      : [
+          ...part('Wide area, B (a smaller capture)', s),
+          `  asked for ${s.askedWidth} wide, got ${s.source.size}, coded ${s.source.coded}, ${s.source.format}`,
+        ]),
+    ...timingLines(typeof s === 'string' ? r.timings : [...r.timings, ...s.timings]),
+    aged('full capture', r.nativeAge),
+    ...(typeof s === 'string' ? [] : [aged('smaller capture', s.age)]),
   ];
 }
 
@@ -76,7 +102,7 @@ export function AreaCropCheck() {
       const width = Math.round(window.innerWidth * window.devicePixelRatio);
       const height = Math.round(window.innerHeight * window.devicePixelRatio);
       if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
-      drawPicture(ctx, width, height, step++);
+      drawPicture(ctx, width, height, step++, performance.now());
       raf = requestAnimationFrame(draw);
     };
     draw();
@@ -131,29 +157,38 @@ export function AreaCropCheck() {
       }
     });
 
-  const checkScreen = () => {
+  // Shares this screen, fills it with the picture, and stops after `work`.
+  const captured = (title: string, work: (feed: FrameFeed, handle: CaptureHandle) => Promise<void>) => {
     const config = areaCaptureConfig(DEFAULT_CAPTURE_CONFIG);
     // Inside the click: Safari opens the picker only from there.
     const grant = acquireDisplayStream(config);
     grant.catch(() => {});
-    void run('Captured screen', async (feed) => {
-      setPassed(false);
+    void run(title, async (feed) => {
       let handle: CaptureHandle | null = null;
       try {
         handle = await startCapture(config, grant);
         handle.track.addEventListener('ended', () => abort.current?.abort());
         setShowing(true);
         await handle.startFrames((f) => feed.push(f));
-        const report = await checkLeaks(feed, setProgress);
-        add([...leakLines('Captured screen', report), `  captured by ${handle.capturePath}`]);
-        if (report.verdict === 'safe') setPassed(true);
-        else if (areaCropSetting() === 'direct') turn(false);
-        add(timingLines(await timeWays(feed, report.inside, setProgress)));
+        await work(feed, handle);
       } finally {
         if (handle) stopCapture(handle);
       }
     });
   };
+
+  const checkScreen = () =>
+    captured('Captured screen', async (feed, handle) => {
+      setPassed(false);
+      const report = await checkLeaks(feed, setProgress);
+      add([...leakLines('Captured screen', report), `  captured by ${handle.capturePath}`]);
+      if (report.verdict === 'safe') setPassed(true);
+      else if (areaCropSetting() === 'direct') turn(false);
+      add(timingLines(await timeWays(feed, report.inside, setProgress)));
+    });
+
+  const checkWideArea = () =>
+    captured('Wide area', async (feed, handle) => add(wideLines(await checkWide(feed, handle.track, setProgress))));
 
   const turn = (on: boolean) => {
     setAreaCrop(on ? 'direct' : 'copy');
@@ -185,6 +220,15 @@ export function AreaCropCheck() {
       <div>
         <button type="button" disabled={progress !== null} onClick={checkScreen}>
           2. Check with this screen
+        </button>
+      </div>
+      <p>
+        The third check is for areas over 1920 pixels wide that are sent at 1080p. It compares today&apos;s way with two
+        that need no copy. Same steps as the second check, on a screen wider than 1920 pixels.
+      </p>
+      <div>
+        <button type="button" disabled={progress !== null} onClick={checkWideArea}>
+          3. Check a wide area
         </button>
       </div>
       <p role="status">{progress ?? ''}</p>

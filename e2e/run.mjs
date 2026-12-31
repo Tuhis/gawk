@@ -80,6 +80,11 @@
 //                             itself. It must pass this Chromium's encoder,
 //                             and fail one made to ignore the crop. Then the
 //                             --part-of-screen pass with the switch on.
+//   node run.mjs --area-crop-wide
+//                             The same page's third check: two ways to send an
+//                             area over 1920 pixels wide at 1080p without a
+//                             copy. Again with an encoder that ignores the
+//                             crop, which must be noticed.
 //   node run.mjs --muxer-check
 //                             R22 MF1 (docs/27 Decision 10) — the production
 //                             fMP4 muxer's output must PLAY in a real Chrome
@@ -121,6 +126,7 @@ const EXTERNAL = process.argv.includes('--external');
 const BROWSER_BROADCAST = process.argv.includes('--browser-broadcast');
 const PART_OF_SCREEN = process.argv.includes('--part-of-screen');
 const AREA_CROP = process.argv.includes('--area-crop');
+const AREA_CROP_WIDE = process.argv.includes('--area-crop-wide');
 const MUXER_CHECK = process.argv.includes('--muxer-check');
 // R74 (docs/76 item 43): the local relay switch. Delegated to pop-switch.mjs,
 // which needs a stack of its own (home with -pops, a linked PoP).
@@ -2439,11 +2445,11 @@ function viewerColours(png) {
 }
 
 // The captured screen: grey, with what the page shows as a window on it.
-function installPageSource({ ignoreCrop }) {
+function installPageSource({ ignoreCrop, width = 1600, height = 900 }) {
   navigator.mediaDevices.getDisplayMedia = async () => {
     const screen = document.createElement('canvas');
-    screen.width = 1600;
-    screen.height = 900;
+    screen.width = width;
+    screen.height = height;
     const ctx = screen.getContext('2d', { alpha: false });
     setInterval(() => {
       ctx.fillStyle = '#888';
@@ -2465,6 +2471,39 @@ function installPageSource({ ignoreCrop }) {
     encode.call(this, whole, options);
     whole.close();
   };
+}
+
+async function areaCropWidePass({ relayUrl, certHash }) {
+  const check = async (ignoreCrop) => {
+    const browser = await launchBrowser();
+    try {
+      const page = await (await newAppContext(browser, { relayUrl, certHash })).newPage();
+      wirePageLogs(page, `console-area-crop-wide${ignoreCrop ? '-ignored' : ''}`);
+      await page.addInitScript(installPageSource, { ignoreCrop, width: 2400, height: 720 });
+      await page.setViewportSize({ width: 2280, height: 600 });
+      await page.goto(`${APP_URL}/#/debug/area-crop`);
+      const results = page.getByTestId('area-crop-results');
+      await page.getByRole('button', { name: '3. Check a wide area' }).click();
+      let step = '';
+      await pollFor(async () => {
+        const now = await page.getByRole('status').textContent();
+        if (now !== step) log(`  ${(step = now)}`);
+        return (await results.textContent()).includes('Wide area');
+      }, 180_000, 300, 'the wide area');
+      const text = await results.textContent();
+      log(`wide area${ignoreCrop ? ', crop ignored' : ''}:\n${text}`);
+      const want = `Wide area, A (the encoder scales): ${ignoreCrop ? 'FAIL' : 'PASS'}`;
+      if (!text.includes(want)) fail(`want "${want}"`);
+      // B only has to be answered: a canvas track is shrunk on paper alone
+      // here (its pictures keep their pixels), which rules B out.
+      if (!/Wide area, B \(a smaller capture\): (PASS|NOT POSSIBLE|FAIL)/.test(text)) fail('B was not answered');
+      if (!text.includes('smaller capture          pictures are')) fail('the age of the smaller capture is missing');
+    } finally {
+      await browser.close();
+    }
+  };
+  await check(false);
+  await check(true);
 }
 
 async function areaCropPass({ relayUrl, certHash }) {
@@ -2512,9 +2551,10 @@ async function areaCropPass({ relayUrl, certHash }) {
 async function partOfScreenPass({ relayUrl, certHash, direct = false }) {
   const browser = await launchBrowser();
   let watcher = null;
+  let page = null;
   try {
     const context = await newAppContext(browser, { relayUrl, certHash });
-    const page = await context.newPage();
+    page = await context.newPage();
     wirePageLogs(page, 'console-part-broadcaster');
     await page.addInitScript(installPartSource, PART_SOURCE);
     if (direct) await page.addInitScript(() => localStorage.setItem('gawk:area-crop', 'direct'));
@@ -2609,6 +2649,13 @@ async function partOfScreenPass({ relayUrl, certHash, direct = false }) {
     if (end.red.length > 0) fail(`the outside was encoded in ${end.red.length} pictures: ${end.red.slice(0, 5).join('; ')}`);
     if (direct ? end.uncopied !== end.encoded : end.uncopied !== 0) fail(`${end.uncopied} of ${end.encoded} pictures were cut without a copy`);
     log(`part of a screen ok${direct ? ', without a copy' : ''}: ${end.encoded} frames encoded (${end.sizes.join(', ')}), none with the outside colour`);
+  } catch (e) {
+    await page?.screenshot({ path: join(OUT, 'part-failure.png') }).catch(() => {});
+    const videos = await page
+      ?.evaluate(() => [...document.querySelectorAll('video')].map((v) => `${v.closest('dialog') ? 'editor' : 'page'} ${v.videoWidth}x${v.videoHeight} ready=${v.readyState} paused=${v.paused} track=${v.srcObject?.getVideoTracks()[0]?.readyState}`))
+      .catch((x) => [String(x)]);
+    log(`the broadcaster's videos at the failure: ${videos?.join('; ')}`);
+    throw e;
   } finally {
     await watcher?.close();
     await browser.close();
@@ -2728,7 +2775,7 @@ async function main() {
       log(`telemetry service up: ingest :${TM_INGEST_PORT}, read :${TM_READ_PORT}`);
     }
 
-    if (!BROWSER_BROADCAST && !ROOMS_CHECK && !ROOMS_GATED_CHECK && !SCREENING_NOTICE_CHECK && !PART_OF_SCREEN && !AREA_CROP) {
+    if (!BROWSER_BROADCAST && !ROOMS_CHECK && !ROOMS_GATED_CHECK && !SCREENING_NOTICE_CHECK && !PART_OF_SCREEN && !AREA_CROP && !AREA_CROP_WIDE) {
       const pubsim = launch('pubsim', PUBSIM_BIN, [
         '-url', relayUrl,
         '-insecure',
@@ -2769,6 +2816,12 @@ async function main() {
   // R40: the browser is the publisher, so it needs the preview server too.
   if (SCREENING_NOTICE_CHECK) {
     await screeningNoticePass({ relayUrl, certHash });
+    log('PASS');
+    return;
+  }
+
+  if (AREA_CROP_WIDE) {
+    await areaCropWidePass({ relayUrl, certHash });
     log('PASS');
     return;
   }
