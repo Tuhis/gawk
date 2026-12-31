@@ -580,7 +580,7 @@ func TestIngestDropsNonFiniteNumbers(t *testing.T) {
 	}
 }
 
-// clip() truncates event Kind/Detail. A byte slice can land inside a
+// schema.Clip truncates event Kind/Detail. A byte slice can land inside a
 // multi-byte rune (an emoji or accented letter in a free-text detail
 // string), storing invalid UTF-8 that json.Marshal then silently rewrites to
 // U+FFFD — corrupting the value rather than merely shortening it. Built so
@@ -588,7 +588,7 @@ func TestIngestDropsNonFiniteNumbers(t *testing.T) {
 // plus the 3-byte rune's opening byte is exactly n bytes.
 func TestClipTruncatesOnARuneBoundary(t *testing.T) {
 	s := strings.Repeat("a", 63) + "世" + strings.Repeat("z", 10)
-	got := clip(s, 64)
+	got := schema.Clip(s, 64)
 	if len(got) > 64 {
 		t.Fatalf("clip exceeded the byte budget: len=%d, value=%q", len(got), got)
 	}

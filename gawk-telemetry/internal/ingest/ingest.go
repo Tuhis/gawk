@@ -33,7 +33,6 @@ import (
 	"net/http"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/schema"
@@ -448,8 +447,8 @@ func (h *Handler) Validate(body []byte) (Accepted, int, error) {
 		}
 		events = append(events, Event{
 			TMs:    *e.TMs,
-			Kind:   clip(e.Kind, 64),
-			Detail: clip(e.Detail, 256),
+			Kind:   schema.Clip(e.Kind, 64),
+			Detail: schema.Clip(e.Detail, 256),
 		})
 	}
 
@@ -480,27 +479,6 @@ func (h *Handler) Validate(body []byte) (Accepted, int, error) {
 
 func isFinite(f float64) bool {
 	return !math.IsNaN(f) && !math.IsInf(f, 0)
-}
-
-// clip bounds a string to n bytes. A plain byte slice can land inside a
-// multi-byte rune (an emoji or accented letter in a free-text event detail),
-// storing invalid UTF-8 that json.Marshal then silently rewrites to U+FFFD on
-// every future read — corrupting the value rather than merely shortening it.
-// So trim back to the last complete rune: never past n, only short of it,
-// which is fine because n is a size CAP, not a target length.
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	s = s[:n]
-	for len(s) > 0 {
-		r, size := utf8.DecodeLastRuneInString(s)
-		if r != utf8.RuneError || size != 1 {
-			break
-		}
-		s = s[:len(s)-1]
-	}
-	return s
 }
 
 // keyLimiter is a small token-bucket map. Deliberately not a general-purpose
