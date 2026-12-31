@@ -1,5 +1,5 @@
 import styles from './lobby.module.css';
-import { initialOf } from '../stage/stagePeople';
+import { initialOf } from '../stage/stageModel';
 
 const HUES = 6;
 

@@ -9,7 +9,7 @@ import { Button } from '../../../ui/Button';
 import { IconButton } from '../../../ui/IconButton';
 import { CloseIcon } from '../../../ui/Icons';
 import type { RoomKnockEntry } from '../../../transport/wire';
-import { initialOf } from '../stage/stagePeople';
+import { initialOf } from '../stage/stageModel';
 import {
   DECLINE_LABEL,
   KNOCK_ANYONE_LINE,

@@ -22,7 +22,7 @@ import {
   selfFaceSize,
   tileFacePx,
   type StagePerson,
-} from './stage/stagePeople';
+} from './stage/stageModel';
 import type { CallStage } from './stage/useCallStage';
 import { rootFontPx } from './rootFontPx';
 

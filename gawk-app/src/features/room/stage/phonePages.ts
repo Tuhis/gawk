@@ -19,7 +19,7 @@ import {
   type ColumnFace,
   type Overflow,
   type StagePerson,
-} from './stagePeople';
+} from './stageModel';
 import type { CallStage } from './useCallStage';
 
 export type PhonePage = 'stream' | 'people' | 'screens';

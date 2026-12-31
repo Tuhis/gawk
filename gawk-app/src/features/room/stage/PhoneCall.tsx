@@ -22,7 +22,7 @@ import {
   initialOf,
   type ColumnFace,
   type StagePerson,
-} from './stagePeople';
+} from './stageModel';
 
 // The page indicator: two dots, each a tab with a thumb-sized target.
 export function PageDots({ page, onPage, raised }: { page: SwipeTo; onPage: (page: SwipeTo) => void; raised: boolean }) {

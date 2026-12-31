@@ -56,7 +56,7 @@ import { DeafenToggle, HoldToTalk, MicPopover, MicToggle } from '../voice/VoiceP
 import { holdToTalkLabel } from '../voice/voicePrefs';
 import { inVoice, useVoiceStore } from '../voice/voiceStore';
 import { cameraIsOn, pressCamera } from './cameraButton';
-import { BAR_GAP_PX, BAR_PADDING_PX, PHONE_BAR_MAX_CONTROLS, TOUCH_TARGET_PX, phoneBarFits } from './stagePeople';
+import { BAR_GAP_PX, BAR_PADDING_PX, PHONE_BAR_MAX_CONTROLS, TOUCH_TARGET_PX, phoneBarFits } from './stageModel';
 
 // What is open from the bar: the Microphone or the Camera popover, or the
 // Share arrow's menu. One at a time; the room view holds it, so its ⋮ can

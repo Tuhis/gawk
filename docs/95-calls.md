@@ -165,7 +165,7 @@ canvas shows it:
 - **App**: `LandingPage.tsx`; `routing.ts` and `App.tsx`;
   `transport/room-session.ts` (`RoomTarget`, `url()`); `RoomScreen.tsx`
   (`capable`, the layout mode, the chrome fade, the footer);
-  `stage/stagePeople.ts`, `StagePeople.tsx`, `CallBar.tsx`;
+  `stage/stageModel.ts`, `StagePeople.tsx`, `CallBar.tsx`;
   `voice/voiceController.ts`; `RoomPanel.tsx`.
 
 ---

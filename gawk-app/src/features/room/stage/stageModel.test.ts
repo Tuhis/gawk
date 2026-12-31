@@ -35,7 +35,7 @@ import {
   stagePeople,
   type StageInput,
   type StagePerson,
-} from './stagePeople';
+} from './stageModel';
 
 const person = (id: number, nickname: string): RoomParticipant => ({
   id,

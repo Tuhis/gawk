@@ -17,7 +17,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { Face, type FaceMenuOpener } from './Face';
 import type { Spot } from './faceSpots';
-import { THUMB_FACE_PX, faceMenuHasParts, tileFaceCss, type StagePerson } from './stagePeople';
+import { THUMB_FACE_PX, faceMenuHasParts, tileFaceCss, type StagePerson } from './stageModel';
 import { TileFaceSpot } from './TileFaceSpot';
 import type { CallStage } from './useCallStage';
 

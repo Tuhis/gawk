@@ -49,7 +49,7 @@ import { FaceMenu } from './stage/FaceMenu';
 import { PageDots, PhonePeoplePage, PhoneScreenTabs, PhoneSpeaker } from './stage/PhoneCall';
 import { SelfFace } from './stage/SelfFace';
 import { StagePeople } from './stage/StagePeople';
-import { SELF_SIDE_PX, columnCapacity, faceMenuHasParts, selfFaceSize } from './stage/stagePeople';
+import { SELF_SIDE_PX, columnCapacity, faceMenuHasParts, selfFaceSize } from './stage/stageModel';
 import stageStyles from './stage/stage.module.css';
 import { useCallTelemetryGate } from './telemetryConsent';
 import { useCallTelemetry } from './useCallTelemetry';

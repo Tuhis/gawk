@@ -16,7 +16,7 @@ import voiceStyles from '../voice/voice.module.css';
 import stageStyles from '../stage/stage.module.css';
 import { IconButton } from '../../../ui/IconButton';
 import { CameraIcon, CameraOffIcon, MicIcon, MicOffIcon } from '../../../ui/Icons';
-import { initialOf } from '../stage/stagePeople';
+import { initialOf } from '../stage/stageModel';
 import { loadMirror } from '../camera/cameraPrefs';
 import {
   CAMERA_LABEL,

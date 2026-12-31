@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { PHONE_SCREEN_MAX_SHARE, phoneScreensLayout, stepScreen } from './phoneScreens';
-import { phoneTileCapacity } from './stagePeople';
+import { phoneTileCapacity } from './stageModel';
 
 const W16_9 = 16 / 9;
 

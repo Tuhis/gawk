@@ -20,7 +20,7 @@ import { HeadphonesIcon, MicOffIcon, ScreenIcon } from '../../../ui/Icons';
 import { LISTENING_MARK } from '../voice/voiceCopy';
 import { FaceVideo } from '../camera/FaceVideo';
 import { useRoomCameraContext } from '../camera/RoomCamera';
-import { initialOf, type StagePerson } from './stagePeople';
+import { initialOf, type StagePerson } from './stageModel';
 
 export type FaceKind = 'bubble' | 'tile' | 'corner';
 

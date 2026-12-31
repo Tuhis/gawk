@@ -6,7 +6,7 @@ import type { NumberedStream } from './roomVisibility';
 import { DEFAULT_ASPECT, aspectChanged, clampAspect } from './fitLayout';
 import { usePageSwipe, usePhoneCall } from './stage/phonePages';
 import { PHONE_SCREENS_GAP_PX, phoneScreensLayout, stepScreen } from './stage/phoneScreens';
-import { BUBBLE_PX, PHONE_BUBBLE_PX, PHONE_THUMB_FACE_PX, focusBubbleSize, type StagePerson } from './stage/stagePeople';
+import { BUBBLE_PX, PHONE_BUBBLE_PX, PHONE_THUMB_FACE_PX, focusBubbleSize, type StagePerson } from './stage/stageModel';
 import { tileFace } from './stage/TileFace';
 import { useCallStage } from './stage/useCallStage';
 import { useEdgeDrag } from './stage/useEdgeDrag';
@@ -56,7 +56,7 @@ export function useCallLayout({
   // R91 (docs/95 D8): in a room with cameras the stage arranges itself. One
   // screen shown is Focus, whatever was chosen; two or more are the stored
   // choice, all of them (today's Fit) or one big (Focus). With none shown
-  // the mode lays out nothing (the people are tiles, stagePeople.ts).
+  // the mode lays out nothing (the people are tiles, stageModel.ts).
   const effectiveMode: RoomMode = !capable
     ? mode
     : narrow || shown.length < 2 || callScreens === 'one'

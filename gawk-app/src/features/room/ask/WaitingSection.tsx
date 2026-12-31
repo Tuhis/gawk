@@ -11,7 +11,7 @@ import { Button } from '../../../ui/Button';
 import { IconButton } from '../../../ui/IconButton';
 import { CloseIcon } from '../../../ui/Icons';
 import { ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE, type RoomKnockEntry } from '../../../transport/wire';
-import { initialOf } from '../stage/stagePeople';
+import { initialOf } from '../stage/stageModel';
 import {
   ASKED_BEFORE,
   LET_EVERYONE_IN_LABEL,

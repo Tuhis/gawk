@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { StagePeople } from './StagePeople';
 import { screenFacesPlan } from './screenFaces';
-import { BUBBLE_PX, type ColumnFace, type StagePerson } from './stagePeople';
+import { BUBBLE_PX, type ColumnFace, type StagePerson } from './stageModel';
 
 const person: StagePerson = {
   key: 'p1',

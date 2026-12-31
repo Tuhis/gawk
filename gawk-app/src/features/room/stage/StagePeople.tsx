@@ -30,7 +30,7 @@ import {
   splitOverflow,
   type ColumnFace,
   type StagePerson,
-} from './stagePeople';
+} from './stageModel';
 import { useFaceDrag, type DropBox } from './useFaceDrag';
 
 export type PeopleShape = 'tiles' | 'bubbles';
@@ -86,7 +86,7 @@ interface Props {
   side: FacesSide;
   // A side panel holds the right-hand column; the stage gave it the room.
   panel: boolean;
-  // How many places the column has (stagePeople.ts' columnCapacity).
+  // How many places the column has (stageModel.ts' columnCapacity).
   capacity: number;
   // A bubble's size: Focus's grows with the stage (D27). One size, whoever
   // speaks (docs/95 D9).

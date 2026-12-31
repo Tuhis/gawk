@@ -44,7 +44,7 @@ import {
 } from '../../../transport/wire';
 import { selectCertHashList, useTransportStore } from '../../../state/transportStore';
 import { ServerIndicator } from '../../servers/ServerIndicator';
-import { initialOf } from '../stage/stagePeople';
+import { initialOf } from '../stage/stageModel';
 import { errorCard } from '../roomCopy';
 import {
   BACK_TO_START_LABEL,

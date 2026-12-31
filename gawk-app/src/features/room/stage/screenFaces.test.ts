@@ -27,7 +27,7 @@ import {
   callBarLifted,
   focusBubbleSize,
   tileFacePx,
-} from './stagePeople';
+} from './stageModel';
 
 const W16_9 = 16 / 9;
 const REM = 16;

@@ -12,7 +12,7 @@ import { VolumeControl } from '../../../ui/VolumeControl';
 import { HIDE_CAMERA_LABEL, backToLabel, dockFacesLabel } from '../camera/cameraCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { MAX_SPEAKER_VOLUME, loadSpeakerVolume } from '../voice/voicePrefs';
-import type { FaceHome, FaceMenuParts, StagePerson } from './stagePeople';
+import type { FaceHome, FaceMenuParts, StagePerson } from './stageModel';
 
 // Distance kept from every viewport edge (ui/ContextMenu's).
 const PAD = 8;

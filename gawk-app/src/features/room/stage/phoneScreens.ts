@@ -4,7 +4,7 @@
 // draws the boxes that come back.
 
 import type { Rect } from '../fitLayout';
-import { PHONE_TILE_GAP_PX, TOUCH_TARGET_PX } from './stagePeople';
+import { PHONE_TILE_GAP_PX, TOUCH_TARGET_PX } from './stageModel';
 
 // The most of the window's height the screen takes.
 export const PHONE_SCREEN_MAX_SHARE = 0.4;

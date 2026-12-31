@@ -1,5 +1,5 @@
 // Where a dragged face sits (R89 CM10, docs/93 §5.5, D28, D29). Pure, like
-// stagePeople.ts: the room view hands it the stage's measurements and draws
+// stageModel.ts: the room view hands it the stage's measurements and draws
 // what comes back.
 //
 // A spot is a pair of fractions of the room a face has to travel in an area:

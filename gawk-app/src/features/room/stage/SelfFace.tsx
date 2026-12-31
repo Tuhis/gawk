@@ -1,7 +1,7 @@
 // Your own circle (R91, docs/95 OD5, D9): the one place you see yourself in a
 // room with cameras. Always in the stage's bottom-right corner, above the
 // call bar, in every layout and on a phone; never among the tiles, in the
-// column or on your own stream's tile (stagePeople.ts' placeFaces leaves you
+// column or on your own stream's tile (stageModel.ts' placeFaces leaves you
 // out). Your camera's picture when it is on, your initial otherwise; the
 // chip reads "You" and carries your microphone's state, and the outline
 // turns green while you talk.
@@ -13,7 +13,7 @@
 import type { CSSProperties } from 'react';
 import styles from './stage.module.css';
 import { Face } from './Face';
-import { SELF_SIDE_PX, selfFaceSize, type StagePerson } from './stagePeople';
+import { SELF_SIDE_PX, selfFaceSize, type StagePerson } from './stageModel';
 
 interface Props {
   // You, as the stage knows you (in voice or with the camera on), or as the

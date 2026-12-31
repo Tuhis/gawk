@@ -1,7 +1,7 @@
 // What the room view needs to draw the call (R89, docs/93 §5.5): the people
 // on the stage, where each face goes, who is speaking, and the three things a
 // viewer chooses about faces — docked or on streams, which edge Focus keeps
-// them on, and whose camera is hidden for them. The model is stagePeople.ts;
+// them on, and whose camera is hidden for them. The model is stageModel.ts;
 // this reads the stores for it and holds the choices.
 //
 // In a room without cameras it returns nobody, and the room view draws
@@ -35,7 +35,7 @@ import {
   type FacePlacement,
   type StageLayout,
   type StagePerson,
-} from './stagePeople';
+} from './stageModel';
 
 const NOBODY: StagePerson[] = [];
 

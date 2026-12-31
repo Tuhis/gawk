@@ -276,7 +276,7 @@ import {
   PHONE_VISIBLE_FACES,
   phoneBarWidthPx,
   tileFaceCss,
-} from './stage/stagePeople';
+} from './stage/stageModel';
 import { NARROW_QUERY } from '../../lib/useMediaMatch';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
