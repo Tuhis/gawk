@@ -32,9 +32,12 @@ case "$event" in
 esac
 
 # No usable base: a first push on a branch, a force-push, a workflow_dispatch.
+# GIT_NO_LAZY_FETCH: the callers' clones are partial (`filter: blob:none`), where
+# git would download a commit that is missing here. GitHub still serves commits
+# a force-push removed, so the old tip would pass for a usable base.
 if [ -z "$base" ] \
     || [ "$base" = "0000000000000000000000000000000000000000" ] \
-    || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+    || ! GIT_NO_LAZY_FETCH=1 git cat-file -e "${base}^{commit}" 2>/dev/null; then
     exit 0
 fi
 echo "$base"

@@ -53,9 +53,9 @@
 # with no commit. Forks never have it set.
 #
 # Cargo's and Gradle's downloads are kept on the runners' CephFS volume, except
-# in `release` (its `container:` says why); the same action has the how. These
-# jobs have no actions/cache on purpose: a restore is a download too, and the
-# repository's cache is full.
+# in `release` (its `container:` says why) and `rust` (its steps say why); the
+# same action has the how. These jobs have no actions/cache on purpose: a
+# restore is a download too, and the repository's cache is full.
 name: android
 
 # A path added to these lists goes into the `changes` job's pattern too, unless
@@ -81,6 +81,9 @@ on:
       - "release-please-config.json"
       - ".github/workflows/android.yml"
       - ".github/actions/android-container-setup/**"
+      - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
+      - ".github/scripts/android-apk*.sh"
   pull_request:
     paths:
       - "gawk-android/**"
@@ -100,6 +103,9 @@ on:
       - "release-please-config.json"
       - ".github/workflows/android.yml"
       - ".github/actions/android-container-setup/**"
+      - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
+      - ".github/scripts/android-apk*.sh"
   workflow_dispatch:
 
 permissions:
@@ -124,16 +130,23 @@ env:
 jobs:
   changes:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    permissions:
+      actions: read
+      contents: read
     outputs:
       app: ${{ steps.filter.outputs.app }}
       version_moved: ${{ steps.filter.outputs.version_moved }}
       release_pr: ${{ steps.filter.outputs.release_pr }}
+      apk_name: ${{ steps.apk.outputs.name }}
+      apk_run: ${{ steps.apk.outputs.run }}
       release_image: ${{ steps.pin.outputs.image }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # diff-base.sh needs the base commit.
+          # diff-base.sh needs the base commit, but not old file contents
+          # (ci.yml's `changes` has the numbers).
           fetch-depth: 0
+          filter: blob:none
       - name: The app, or only the relay the emulator runs?
         id: filter
         env:
@@ -151,7 +164,7 @@ jobs:
             # Relay-only means the diff touches the relay and nothing the app
             # is built from. Anything unexpected runs everything.
             if grep -qE '^gawk-server/' <<<"$changed" && ! grep -qE \
-              '^(gawk-android/|gawk-rust-core/|gawk-server/wire/|assets/icon/|gawk-app/src/styles/global\.css$|gawk-broadcast-desktop/crates/ui/main\.slint$|tools/(licenses|theme)/|release-please-config\.json$|\.github/workflows/android\.yml$|\.github/actions/android-container-setup/)' \
+              '^(gawk-android/|gawk-rust-core/|gawk-server/wire/|assets/icon/|gawk-app/src/styles/global\.css$|gawk-broadcast-desktop/crates/ui/main\.slint$|tools/(licenses|theme)/|release-please-config\.json$|\.github/workflows/android\.yml$|\.github/actions/(android-container-setup|rust-shared-cache|download-cache)/|\.github/scripts/android-apk)' \
               <<<"$changed"; then
               app=false
             fi
@@ -170,6 +183,29 @@ jobs:
             if [ "$old" = "$new" ]; then moved=false; fi
           fi
           echo "version_moved=$moved" | tee -a "$GITHUB_OUTPUT"
+      # A change to the relay alone leaves the APK as it was, and the emulator
+      # job only needs its bytes. So the APK is named by its inputs, and when
+      # main has built that very one, `gradle` is skipped and `emulator` takes
+      # it from main's run. Every test still runs. No artifact (14 days'
+      # retention), or no answer from GitHub: `gradle` builds it.
+      - name: Test the APK lookup
+        shell: bash
+        run: bash .github/scripts/android-apk_test.sh
+      - name: Has main built this APK?
+        id: apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ steps.filter.outputs.app }}
+          RELEASE_PR: ${{ steps.filter.outputs.release_pr }}
+        shell: bash
+        run: |
+          name=$(bash .github/scripts/android-apk.sh name)
+          echo "name=$name" | tee -a "$GITHUB_OUTPUT"
+          run=
+          if [ "$APP" != true ] && [ "$RELEASE_PR" != true ]; then
+            run=$(bash .github/scripts/android-apk.sh find "$name")
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
       # The registry cache takes anonymous writes from every runner pod, so a
       # tag there proves nothing. GHCR says which digest `latest` is, and
       # docker refuses any other content for it, wherever the bytes come from.
@@ -196,7 +232,21 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # This job holds the sccache password, so it runs nothing from the shared
+      # volume: `shared-downloads` is off, and download-cache checks every crate
+      # it takes from there against the lock files.
       - uses: ./.github/actions/android-container-setup
+        with:
+          shared-downloads: "false"
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-android/rust/Cargo.lock gawk-rust-core/Cargo.lock
+      # The desktop jobs' sccache: nearly all of the compile time is
+      # third-party crates. Never in `release`: it holds the signing key, and
+      # any same-repository pull request's job can write to this cache.
+      - uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
 
       - name: Format
         run: cargo fmt --all --check
@@ -241,10 +291,15 @@ jobs:
               exit 1
             fi
           done
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER != ''
+        run: '"$RUSTC_WRAPPER" --show-stats'
 
   gradle:
     needs: changes
-    if: needs.changes.outputs.release_pr != 'true' || needs.changes.outputs.version_moved == 'true'
+    if: >-
+      (needs.changes.outputs.release_pr != 'true' && needs.changes.outputs.apk_run == '') ||
+      needs.changes.outputs.version_moved == 'true'
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
       # Both are explained in the header.
@@ -257,6 +312,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/android-container-setup
+      # No sccache here: Gradle and what it runs come from the shared volume,
+      # which a fork's job can write, so this job gets no password.
 
       # docs/99 D19: Theme.kt copies gawk-app's and the desktop's tokens. The
       # second half proves the check can fail.
@@ -331,7 +388,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: needs.changes.outputs.release_pr != 'true'
         with:
-          name: gawk-android-debug-${{ github.sha }}
+          name: ${{ needs.changes.outputs.apk_name }}
           path: gawk-android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
@@ -345,7 +402,16 @@ jobs:
     # couldn't resolve the Kotlin Compose plugin, which the gradle job's
     # container resolves, so this job builds only the Rust test binary.
     needs: [changes, gradle]
-    if: needs.changes.outputs.release_pr != 'true'
+    # `gradle` is skipped when main has the APK already; a failed one still
+    # stops this job.
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.release_pr != 'true' &&
+      (needs.gradle.result == 'success' ||
+      (needs.gradle.result == 'skipped' && needs.changes.outputs.apk_run != ''))
+    permissions:
+      actions: read
+      contents: read
     runs-on: ${{ vars.ANDROID_EMULATOR_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     defaults:
@@ -393,8 +459,11 @@ jobs:
         run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/gawk-server" ./cmd/gawk-server
       - uses: actions/download-artifact@v8
         with:
-          name: gawk-android-debug-${{ github.sha }}
+          name: ${{ needs.changes.outputs.apk_name }}
           path: ${{ runner.temp }}/apk
+          # This run's own, or main's (`changes`).
+          run-id: ${{ needs.changes.outputs.apk_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Boot an API 34 emulator
         run: |
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
