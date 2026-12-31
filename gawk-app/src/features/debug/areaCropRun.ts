@@ -1,6 +1,6 @@
 // Runs the checks of #/debug/area-crop (docs/105 PA0) through the code a
 // broadcast uses: FramePreprocessor, the Encoder and its codec negotiation.
-import type { PixelRect } from '../../media/area';
+import type { PixelRect, Size } from '../../media/area';
 import {
   BARS,
   findInside,
@@ -16,12 +16,11 @@ import {
   type Pixels,
   type Verdict,
 } from '../../media/areaCropCheck';
-import { Encoder, type EncodedFrame, type EncoderConfigured } from '../../media/encoder';
+import { Encoder, probeHardwareSupport, type EncodedFrame, type EncoderConfigured } from '../../media/encoder';
 import { computeBitrate } from '../../media/ladder';
 import { FramePreprocessor, type AreaCrop } from '../../media/preprocess';
-import { DEFAULT_CAPTURE_CONFIG } from '../../media/types';
+import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../media/types';
 
-const FPS = 60;
 const PICTURES = 8; // per place
 
 // Frames as they arrive, to one listener at a time; without one they are closed.
@@ -183,15 +182,41 @@ async function decodeAll(chunks: EncodedFrame[], each: (frame: VideoFrame) => Pr
 
 // ---- What each way sends ---------------------------------------------------
 
-function newEncoder(size: { width: number; height: number }, chunks: EncodedFrame[], failed: (e: Error) => void): Encoder {
+function configAt(size: Size, framerate: number, hwPreference: CaptureConfig['hwPreference']): CaptureConfig {
+  const { width, height } = size;
+  return { ...DEFAULT_CAPTURE_CONFIG, width, height, framerate, bitrate: computeBitrate(width, height, framerate), hwPreference };
+}
+
+// The graphics card's encoder where the browser offers it for this size, at 60
+// or else 30 fps: that one is the question here. A broadcast may get another,
+// because it takes the first codec anything can encode. Without hardware, the
+// encoder a broadcast gets.
+async function encoderConfig(size: Size): Promise<CaptureConfig> {
+  for (const fps of [60, 30]) {
+    if (await probeHardwareSupport(DEFAULT_CAPTURE_CONFIG.codecPreferences, size.width, size.height, fps)) {
+      return configAt(size, fps, 'hardware');
+    }
+  }
+  return configAt(size, 60, 'auto');
+}
+
+const describeEncoder = (c: EncoderConfigured) => `${c.codec} ${c.acceleration} at ${c.framerate} fps`;
+
+// What a broadcast of this size at 60 fps gets.
+export async function broadcastEncoder(size: Size): Promise<string> {
+  const encoder = new Encoder(configAt(size, 60, 'auto'), { onEncoded: () => {}, onError: () => {} });
+  try {
+    return describeEncoder(await encoder.configure());
+  } catch {
+    return 'none';
+  } finally {
+    encoder.dispose();
+  }
+}
+
+function newEncoder(config: CaptureConfig, chunks: EncodedFrame[], failed: (e: Error) => void): Encoder {
   return new Encoder(
-    {
-      ...DEFAULT_CAPTURE_CONFIG,
-      width: size.width,
-      height: size.height,
-      framerate: FPS,
-      bitrate: computeBitrate(size.width, size.height, FPS),
-    },
+    config,
     { onEncoded: (f) => chunks.push(f), onError: failed },
   );
 }
@@ -205,7 +230,7 @@ async function sendWhole(feed: FrameFeed): Promise<Leak> {
   });
   const chunks: EncodedFrame[] = [];
   let failure: Error | null = null;
-  const encoder = newEncoder(size!, chunks, (e) => (failure = e));
+  const encoder = newEncoder(await encoderConfig(size!), chunks, (e) => (failure = e));
   let leak = NO_LEAK;
   try {
     await encoder.configure();
@@ -232,8 +257,7 @@ async function sendWhole(feed: FrameFeed): Promise<Leak> {
 async function sendArea(feed: FrameFeed, crop: AreaCrop, inside: PixelRect): Promise<CropResult> {
   const result: CropResult = {
     crop,
-    codec: '',
-    acceleration: '',
+    encoders: '',
     pictures: 0,
     cut: 0,
     sent: 0,
@@ -243,18 +267,18 @@ async function sendArea(feed: FrameFeed, crop: AreaCrop, inside: PixelRect): Pro
     padding: null,
   };
   // Each size negotiates on its own, and one may end up in software.
-  const encoders = new Set<string>();
+  const encoders: string[] = [];
   for (const group of placements(inside)) {
     const size = group[0].area;
     const chunks: EncodedFrame[] = [];
     let failure: Error | null = null;
-    const encoder = newEncoder(size, chunks, (e) => (failure = e));
+    const encoder = newEncoder(await encoderConfig(size), chunks, (e) => (failure = e));
     const pre = new FramePreprocessor(crop);
     const names = new Map<number, string>();
     try {
       const chosen = await encoder.configure();
-      result.codec = chosen.codec;
-      result.acceleration = [...encoders.add(chosen.acceleration)].join(' and ');
+      encoders.push(`${size.width}x${size.height} ${describeEncoder(chosen)}`);
+      result.encoders = encoders.join(', ');
       let sent = 0;
       await feed.each(`${crop}, ${group[0].name}`, (f) => {
         if (failure) {
@@ -305,6 +329,8 @@ export interface LeakReport {
   source: SourceInfo;
   inside: PixelRect;
   whole: Leak;
+  // What a broadcast of the area gets at 60 fps.
+  broadcast: string;
   copy: CropResult;
   direct: CropResult;
   verdict: Verdict;
@@ -341,7 +367,7 @@ export async function checkLeaks(feed: FrameFeed, progress: (what: string) => vo
   const copy = await sendArea(feed, 'copy', inside);
   progress('Cutting without a copy');
   const direct = await sendArea(feed, 'direct', inside);
-  return { source, inside, whole, copy, direct, ...verdictOf(whole, copy, direct) };
+  return { source, inside, whole, broadcast: await broadcastEncoder(inside), copy, direct, ...verdictOf(whole, copy, direct) };
 }
 
 // ---- What each way costs ---------------------------------------------------
@@ -351,7 +377,7 @@ export type Way = 'whole' | AreaCrop;
 export interface Timing {
   way: Way;
   size: string;
-  acceleration: string;
+  encoder: string;
   arrivedFps: number;
   encodedFps: number;
   refused: number;
@@ -379,13 +405,14 @@ async function timeWay(feed: FrameFeed, way: Way, area: PixelRect, forMs: number
       return true;
     });
   }
+  const config = await encoderConfig(size);
   let measured = 0;
   let encoded = 0;
   let refused = 0;
   let begin = 0;
   let last = 0;
   encoder = new Encoder(
-    { ...DEFAULT_CAPTURE_CONFIG, ...size, framerate: FPS, bitrate: computeBitrate(size.width, size.height, FPS) },
+    config,
     {
       onEncoded: ({ chunk }) => {
         const at = arrived.get(chunk.timestamp);
@@ -428,22 +455,34 @@ async function timeWay(feed: FrameFeed, way: Way, area: PixelRect, forMs: number
   }
 }
 
-export async function timeWays(feed: FrameFeed, inside: PixelRect, progress: (what: string) => void, forMs = 4000): Promise<Timing[]> {
-  const rounds: Record<Way, Awaited<ReturnType<typeof timeWay>>[]> = { whole: [], copy: [], direct: [] };
+// The middle of the inside at 1080p, a size every encoder handles.
+function middle1080(inside: PixelRect): PixelRect | null {
+  if (inside.width <= 1920 || inside.height <= 1080) return null;
+  const even = (n: number) => Math.floor(n / 2) * 2;
+  return { x: inside.x + even((inside.width - 1920) / 2), y: inside.y + even((inside.height - 1080) / 2), width: 1920, height: 1080 };
+}
+
+export async function timeWays(feed: FrameFeed, inside: PixelRect, progress: (what: string) => void, forMs = 2500): Promise<Timing[]> {
+  const small = middle1080(inside);
+  const cases: { way: Way; area: PixelRect }[] = [
+    { way: 'whole', area: inside },
+    ...[inside, small].flatMap((area) => (area ? (['copy', 'direct'] as const).map((way) => ({ way, area })) : [])),
+  ];
+  const rounds: Awaited<ReturnType<typeof timeWay>>[][] = cases.map(() => []);
   // There and back, so a machine that warms up doesn't favour one of them.
-  const order: Way[] = ['whole', 'copy', 'direct', 'direct', 'copy', 'whole'];
-  for (const [i, way] of order.entries()) {
-    progress(`Timing ${i + 1} of ${order.length}`);
-    rounds[way].push(await timeWay(feed, way, inside, forMs));
+  const order = [...cases.keys(), ...[...cases.keys()].reverse()];
+  for (const [n, i] of order.entries()) {
+    progress(`Timing ${n + 1} of ${order.length}`);
+    rounds[i].push(await timeWay(feed, cases[i].way, cases[i].area, forMs));
   }
-  return (['whole', 'copy', 'direct'] as const).map((way) => {
-    const r = rounds[way];
+  return cases.map(({ way }, i) => {
+    const r = rounds[i];
     const sum = (of: (x: (typeof r)[number]) => number) => r.reduce((n, x) => n + of(x), 0);
     const spread = (values: number[]) => ({ p50: percentile(values, 0.5), p95: percentile(values, 0.95) });
     return {
       way,
       size: `${r[0].size.width}x${r[0].size.height}`,
-      acceleration: r[0].chosen.acceleration,
+      encoder: describeEncoder(r[0].chosen),
       arrivedFps: sum((x) => x.measured) / sum((x) => x.seconds),
       encodedFps: sum((x) => x.encoded) / sum((x) => x.seconds),
       refused: sum((x) => x.refused),

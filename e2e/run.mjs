@@ -2577,10 +2577,10 @@ async function partOfScreenPass({ relayUrl, certHash, direct = false }) {
 
     const edit = async (what, area, act, wantSize, { cancel = false } = {}) => {
       await watchWhile(what, async () => {
-        // The bar has faded: a moving mouse brings it back.
-        await page.mouse.move(600, 400);
-        await page.mouse.move(640, 420);
-        await button('Change area').click();
+        // By keyboard: the bar fades, and on a slow machine it is gone again
+        // before a click that follows a mouse move.
+        await button('Change area').focus();
+        await page.keyboard.press('Enter');
         await page.getByTestId('area-editor').waitFor();
         await sleep(400); // what was in the encoder's queue at the hold
         const held = (await state()).encoded;

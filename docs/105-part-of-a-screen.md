@@ -172,6 +172,15 @@ reports the raw video's size to the room's layout; it reports the area's.
   Frames that can't be cut exactly (scaled or turned for display, an odd
   corner) and areas the quality setting scales down still take the canvas.
   Where PA0 finds it safe it becomes the default.
+
+  | Machine | Crop without a copy | Until encoded, copy / no copy (middle, ms) |
+  |---|---|---|
+  | Windows, NVIDIA, Chrome 159, 2560x1440 (2026-12-31) | Clean, on drawn and captured pictures, with about 1240x630 areas in hardware. The large area's encoder was not known to be hardware | 18.9 / 3.5 at 2252x1142, same unknown encoder |
+
+  The first version of the page took the encoder a broadcast gets, which at
+  1440p60 was the first one that accepts the size, hardware or not. It now
+  tests hardware wherever the browser offers it, at 60 or else 30 fps, says
+  what a broadcast gets, and times a 1080p area too.
 - **The crop is a copy at 1:1 on a canvas of its own, scaled from there.** A
   scaling `drawImage` with a source rectangle may blend the pixels just
   outside it into the edge, which the canvas specification allows.

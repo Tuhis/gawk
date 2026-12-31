@@ -78,7 +78,7 @@ it('places every area inside, of one size per group, touching each corner', () =
 describe('verdictOf', () => {
   const seen = { red: 0.2, edge: 1 };
   const result = (crop: 'copy' | 'direct', over: Partial<CropResult> = {}): CropResult => ({
-    crop, codec: 'avc1', acceleration: 'hardware', pictures: 40, cut: 40, sent: 40, wrongSize: 0, leak: NO_LEAK, worstAt: '', padding: null, ...over,
+    crop, encoders: 'avc1 hardware', pictures: 40, cut: 40, sent: 40, wrongSize: 0, leak: NO_LEAK, worstAt: '', padding: null, ...over,
   });
   const verdict = (direct: Partial<CropResult>, copy: Partial<CropResult> = {}, whole = seen) =>
     verdictOf(whole, result('copy', copy), result('direct', direct)).verdict;
@@ -99,7 +99,7 @@ describe('verdictOf', () => {
     expect(verdict({}, {}, NO_LEAK)).toBe('inconclusive');
     expect(verdict({ pictures: 39 })).toBe('inconclusive');
     expect(verdict({ pictures: 0, sent: 40 })).toBe('inconclusive');
-    expect(verdict({ acceleration: 'software' })).toBe('inconclusive');
+    expect(verdict({ encoders: 'avc1 software' })).toBe('inconclusive');
     expect(verdict({}, { leak: seen })).toBe('inconclusive');
   });
 });

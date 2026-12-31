@@ -134,8 +134,8 @@ export const worse = (a: Leak, b: Leak): Leak => ({ red: Math.max(a.red, b.red),
 
 export interface CropResult {
   crop: AreaCrop;
-  codec: string;
-  acceleration: string;
+  // Every size cut, with the encoder it got.
+  encoders: string;
   // Pictures decoded, and how many of them were cut the way asked.
   pictures: number;
   cut: number;
@@ -159,7 +159,7 @@ export function verdictOf(whole: Leak, copy: CropResult, direct: CropResult): { 
     return { verdict: 'unsupported', why: 'these frames cannot be cut without a copy here' };
   }
   if (direct.pictures < direct.sent) return { verdict: 'inconclusive', why: 'not every picture could be decoded' };
-  if (direct.codec !== copy.codec || direct.acceleration !== copy.acceleration) {
+  if (direct.encoders !== copy.encoders) {
     return { verdict: 'inconclusive', why: 'the two ways did not get the same encoder' };
   }
   if (direct.wrongSize > 0) return { verdict: 'unsafe', why: 'pictures came out at another size than the area' };

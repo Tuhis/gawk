@@ -29,7 +29,7 @@ const ms = (n: number | null) => (n === null ? '-' : n.toFixed(1)).padStart(6);
 
 function cropLine(r: CropResult): string {
   const padding = r.padding === null ? 'not readable' : percent(r.padding);
-  return `${WAYS[r.crop].padEnd(14)} ${r.codec} ${r.acceleration}, ${r.pictures}/${r.sent} pictures, outside ${percent(r.leak.red)}, reddest edge ${percent(r.leak.edge)}, hidden padding ${padding}`;
+  return `${WAYS[r.crop].padEnd(14)} ${r.pictures}/${r.sent} pictures, outside ${percent(r.leak.red)}, reddest edge ${percent(r.leak.edge)}, hidden padding ${padding}`;
 }
 
 function leakLines(title: string, r: LeakReport): string[] {
@@ -37,6 +37,7 @@ function leakLines(title: string, r: LeakReport): string[] {
     `${title}: ${VERDICTS[r.verdict]} (${r.why})`,
     `  source ${r.source.size}, coded ${r.source.coded}, ${r.source.format}; area ${r.inside.width}x${r.inside.height} at ${r.inside.x},${r.inside.y}`,
     `  sent whole on purpose: outside ${percent(r.whole.red)}`,
+    `  encoders tested: ${r.direct.encoders}; a broadcast of ${r.inside.width}x${r.inside.height} at 60 fps gets ${r.broadcast}`,
     `  ${cropLine(r.copy)}`,
     `  ${cropLine(r.direct)}`,
   ];
@@ -47,7 +48,7 @@ function timingLines(timings: Timing[]): string[] {
     'Cost, in ms (middle / slowest 5 %):',
     ...timings.map(
       (t) =>
-        `  ${WAYS[t.way].padEnd(14)} ${t.size.padEnd(10)} ${t.acceleration}  in the page ${ms(t.workMs.p50)} /${ms(t.workMs.p95)}  until encoded ${ms(t.totalMs.p50)} /${ms(t.totalMs.p95)}  ${t.arrivedFps.toFixed(0)} fps in, ${t.encodedFps.toFixed(0)} encoded, ${t.refused} refused`,
+        `  ${WAYS[t.way].padEnd(14)} ${t.size.padEnd(10)} ${t.encoder}  in the page ${ms(t.workMs.p50)} /${ms(t.workMs.p95)}  until encoded ${ms(t.totalMs.p50)} /${ms(t.totalMs.p95)}  ${t.arrivedFps.toFixed(0)} fps in, ${t.encodedFps.toFixed(0)} encoded, ${t.refused} refused`,
     ),
   ];
 }
@@ -179,7 +180,7 @@ export function AreaCropCheck() {
       </div>
       <p>
         For the second check, maximise this window first, then pick the screen it is on. The page fills with moving bars
-        for about 40 seconds. Keep it in front. Esc stops it.
+        for up to a minute. Keep it in front. Esc stops it.
       </p>
       <div>
         <button type="button" disabled={progress !== null} onClick={checkScreen}>
