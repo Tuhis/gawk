@@ -1,0 +1,70 @@
+# main doesn't repeat what a PR has just passed on the very same files.
+#
+# On a pull request: records the tree this run tests, as an artifact's name.
+# On a push: `jobs` is the JSON list of this workflow's jobs that a PR's run
+# passed on exactly the pushed tree, for the jobs' `if:`. It is `[]`, so that
+# everything runs, when main had moved since the PR's run, and on any error.
+# tools/releasegate/pr_tested.py has the rules; the release gate reads the
+# artifact the last step leaves.
+#
+# Don't gate a job on this if main needs more from it than its verdict: a
+# coverage record for the badges, a release's files, a cache only main saves.
+name: Tested in the PR
+description: The jobs this push's own pull request has already passed on the same files.
+
+inputs:
+  workflow:
+    description: The calling workflow's file name.
+    required: true
+  token:
+    description: A token with actions read.
+    required: true
+  unless-changed:
+    description: An ERE. A push that touches a matching path repeats every job. Needs a checkout with fetch-depth 2 or more.
+    default: ""
+outputs:
+  jobs:
+    description: A JSON list of job names.
+    value: ${{ steps.look.outputs.jobs || '[]' }}
+
+runs:
+  using: composite
+  steps:
+    - id: tree
+      if: github.event_name == 'pull_request'
+      shell: bash
+      run: |
+        echo "name=$(python3 tools/releasegate/pr_tested.py tree)" >> "$GITHUB_OUTPUT"
+        echo "$GITHUB_SHA" > "$RUNNER_TEMP/tested-tree.txt"
+    # Never fails the caller: without the record, main repeats the jobs.
+    - if: github.event_name == 'pull_request'
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.tree.outputs.name }}
+        path: ${{ runner.temp }}/tested-tree.txt
+        overwrite: true
+        retention-days: 14
+    - id: look
+      if: github.event_name == 'push'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        WORKFLOW: ${{ inputs.workflow }}
+        UNLESS: ${{ inputs.unless-changed }}
+      run: |
+        if [ -n "$UNLESS" ]; then
+          if ! changed=$(git diff --name-only HEAD^ HEAD) || grep -E "$UNLESS" <<<"$changed"; then
+            echo "This push moves what a cache only main saves is keyed on: every job runs."
+            exit 0
+          fi
+        fi
+        python3 tools/releasegate/pr_tested.py jobs "$WORKFLOW"
+        cp "$GITHUB_OUTPUT" "$RUNNER_TEMP/passed-in-pr.txt"
+    - if: steps.look.outputs.run != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: passed-in-pr-run-${{ steps.look.outputs.run }}
+        path: ${{ runner.temp }}/passed-in-pr.txt
+        overwrite: true
+        retention-days: 90

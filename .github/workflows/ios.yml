@@ -1,4 +1,4 @@
-# R65 iOS app (docs/67 D24). Two jobs on GitHub-hosted macOS runners, the
+# R65 iOS app (docs/67 D24). `changes`, then two jobs on GitHub-hosted macOS runners, the
 # same deliberate exception to docs/38 D18 that broadcast-desktop.yml's macOS
 # jobs are: the iOS SDK and the Simulator exist only on Apple hardware.
 #
@@ -46,6 +46,7 @@ on:
       - "gawk-broadcast-desktop/crates/ui/main.slint"
       - "release-please-config.json"
       - ".github/workflows/ios.yml"
+      - ".github/actions/pr-tested/**"
   pull_request:
     paths:
       - "gawk-ios/**"
@@ -58,6 +59,7 @@ on:
       - "gawk-broadcast-desktop/crates/ui/main.slint"
       - "release-please-config.json"
       - ".github/workflows/ios.yml"
+      - ".github/actions/pr-tested/**"
   workflow_dispatch:
 
 permissions:
@@ -77,11 +79,32 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
+  # What a push to main can skip because its PR passed it on the same files.
+  # Not when a lock file or toolchain moved: only main saves the Rust caches.
+  changes:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      passed_in_pr: ${{ steps.pr.outputs.jobs || '[]' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/pr-tested
+        id: pr
+        with:
+          workflow: ios.yml
+          token: ${{ github.token }}
+          unless-changed: '(^|/)(Cargo\.(lock|toml)|rust-toolchain\.toml)$|^\.github/workflows/ios\.yml$'
+
   rust:
     # Not on the release PR (nor is any other job with this `if`): main's push
     # already runs them on the same code. release-gate.yml does not wait for
     # macOS jobs, so look at main's run before an iOS release.
-    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: changes
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'rust') }}
     runs-on: xcode-27
     defaults:
       run:
@@ -253,7 +276,8 @@ jobs:
   # fixture publishers to give up, and the iPad grid then found one tile of
   # five. On its own runner it boots on a quiet machine, and both run at once.
   xcode:
-    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: changes
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) && !contains(fromJSON(needs.changes.outputs.passed_in_pr), 'xcode') }}
     name: xcode (${{ matrix.device }})
     runs-on: xcode-27
     strategy:
