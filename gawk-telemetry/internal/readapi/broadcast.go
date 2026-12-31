@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/relayscrape"
@@ -562,7 +563,7 @@ func (a *API) sessionLane(r rollup.Row, q BroadcastQuery, rawFromMs int64) Lane 
 	if len(samples) > LanePoints {
 		step = (len(samples) + LanePoints - 1) / LanePoints
 		lane.Downsampled = true
-		lane.Note = "worst of every " + itoa(step) + " samples, so a dip cannot be downsampled away"
+		lane.Note = "worst of every " + strconv.Itoa(step) + " samples, so a dip cannot be downsampled away"
 	}
 	for i := 0; i < len(samples); i += step {
 		end := min(i+step, len(samples))
@@ -729,20 +730,6 @@ func datesBetween(fromMs, toMs int64) []string {
 		}
 	}
 	return out
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }
 
 // DiagnoseBroadcast runs the playbook at BROADCAST scope over stored data.

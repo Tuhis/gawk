@@ -6,6 +6,7 @@ package readapi
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/relayscrape"
@@ -241,7 +242,7 @@ func chainLane(c chain, segs []Lane) Lane {
 		if out.Severity.Rank() < rules.SeverityBad.Rank() {
 			out.Severity = rules.SeverityBad
 		}
-		out.Verdict = "reconnect loop: " + itoa(ll.Sessions) + " sessions"
+		out.Verdict = "reconnect loop: " + strconv.Itoa(ll.Sessions) + " sessions"
 		if ll.Reason != "" {
 			out.Verdict += " — " + ll.Reason
 		}
