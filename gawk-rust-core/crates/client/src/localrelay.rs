@@ -7,7 +7,8 @@
 
 use gawk_engine::localrelay as lr;
 use gawk_engine::probe::{self, ProbeResult};
-use gawk_engine::transport::{CertHash, cert_hashes_from_hex};
+use gawk_engine::room::hex_encode;
+use gawk_engine::transport::cert_hashes_from_hex;
 use std::sync::Mutex;
 
 use crate::servers::ServerProbe;
@@ -65,10 +66,6 @@ pub struct HomeProbe {
     pub offer: Option<LocalRelayOffer>,
 }
 
-fn hex(h: &CertHash) -> String {
-    h.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 impl From<&lr::Offer> for LocalRelayOffer {
     fn from(o: &lr::Offer) -> Self {
         Self {
@@ -80,7 +77,7 @@ impl From<&lr::Offer> for LocalRelayOffer {
                 .iter()
                 .map(|c| LocalRelayCandidate {
                     url: c.url.clone(),
-                    cert_hashes: c.hashes.iter().map(hex).collect(),
+                    cert_hashes: c.hashes.iter().map(|h| hex_encode(h)).collect(),
                 })
                 .collect(),
         }
@@ -179,7 +176,7 @@ pub fn probe_local_relay(offer: LocalRelayOffer) -> Option<LocalRelaySwitch> {
         handle: found.handle,
         name: found.name,
         url: found.url,
-        cert_hashes: found.hashes.iter().map(hex).collect(),
+        cert_hashes: found.hashes.iter().map(|h| hex_encode(h)).collect(),
         rtt_ms: found.rtt_ms,
     })
 }

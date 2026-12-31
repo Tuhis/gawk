@@ -454,7 +454,8 @@ pub async fn wall_command(w: &WallTarget, show: bool) -> Result<(), String> {
         &w.broadcast_id,
         &w.resume_token_hex,
     )?;
-    let token = hex_decode(&w.resume_token_hex).ok_or("the resume token is not hex")?;
+    let token =
+        crate::room::hex_decode(&w.resume_token_hex).ok_or("the resume token is not hex")?;
     let conn = tokio::time::timeout(
         WALL_COMMAND_TIMEOUT,
         crate::transport::dial_room_pinned(&url, &w.origin, false, &w.pins),
@@ -514,16 +515,6 @@ pub async fn wall_command_on(
     tokio::time::timeout(WALL_COMMAND_TIMEOUT, run)
         .await
         .map_err(|_| "the local relay did not answer".to_owned())?
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
-        .collect()
 }
 
 #[cfg(test)]

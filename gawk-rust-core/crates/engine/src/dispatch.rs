@@ -5,6 +5,7 @@
 //! beat the announce in about half of real dials (docs/22 finding 9).
 //! Unknown types are ignored so a newer relay can't break this client.
 
+use crate::room::hex_encode;
 use gawk_wire as wire;
 
 /// Read bound for any server uni stream, matching the Go engine's
@@ -79,10 +80,6 @@ pub enum ServerMessage {
     Unknown(u8),
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Classifies and parses one complete server uni-stream payload. A malformed
 /// message of a KNOWN type is an error (strict parsing); the caller logs and
 /// ignores that stream.
@@ -92,9 +89,9 @@ pub fn dispatch_server_message(msg: &[u8]) -> Result<ServerMessage, wire::WireEr
         wire::TYPE_BROADCAST_ANNOUNCE => Ok(ServerMessage::Announce(
             wire::parse_broadcast_announce(msg)?.to_owned(),
         )),
-        wire::TYPE_RESUME_TOKEN => Ok(ServerMessage::ResumeToken(hex(wire::parse_resume_token(
-            msg,
-        )?))),
+        wire::TYPE_RESUME_TOKEN => Ok(ServerMessage::ResumeToken(hex_encode(
+            wire::parse_resume_token(msg)?,
+        ))),
         wire::TYPE_RELAY_CAPABILITIES => Ok(ServerMessage::Capabilities(
             wire::parse_relay_capabilities(msg)?,
         )),
@@ -104,7 +101,7 @@ pub fn dispatch_server_message(msg: &[u8]) -> Result<ServerMessage, wire::WireEr
                 enabled: h.enabled,
                 report_interval_ms: h.report_interval_ms,
                 token: h.token.to_vec(),
-                broadcast_key_hex: hex(h.broadcast_key),
+                broadcast_key_hex: hex_encode(h.broadcast_key),
             })
         }
         wire::TYPE_TELEMETRY_ENDPOINT => Ok(ServerMessage::TelemetryEndpoint(

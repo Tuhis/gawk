@@ -2147,6 +2147,7 @@ mod tests {
         // 'ä' is two bytes: a cut inside it steps back.
         assert_eq!(truncate_utf8("aääa", 2), "a");
         assert_eq!(truncate_utf8("aääa", 3), "aä");
+        assert_eq!(truncate_utf8("a€€", 4), "a€");
         assert_eq!(
             truncate_utf8(&"x".repeat(40), wire::MAX_ROOM_NICKNAME_LEN).len(),
             32

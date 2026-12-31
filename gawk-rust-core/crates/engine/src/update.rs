@@ -17,6 +17,7 @@
 //! to touch the file (the swap is [`crate::install`]).
 
 use crate::defaults::Distribution;
+use crate::room::hex_encode;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -491,11 +492,7 @@ fn download(url: &str, path: &Path, limit: u64) -> Result<String, String> {
     }
     out.sync_all()
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(hex(&hasher.finalize()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    Ok(hex_encode(&hasher.finalize()))
 }
 
 /// Unix seconds as `YYYY-MM-DDTHH:MM:SSZ` — the `lastUpdateCheck` format.
@@ -947,7 +944,7 @@ mod tests {
     #[test]
     fn sums_lines_are_read_in_the_attach_jobs_shape() {
         let sums = std::str::from_utf8(T_SUMS).unwrap();
-        let want = hex(&Sha256::digest(T_ASSET));
+        let want = hex_encode(&Sha256::digest(T_ASSET));
         assert_eq!(
             sums_entry(sums, "gawk-broadcast-windows-x86_64.exe"),
             Some(want.clone())
@@ -1082,7 +1079,7 @@ mod tests {
         let download = move |url: &str, path: &Path, _limit: u64| -> Result<String, String> {
             assert!(url.ends_with("/gawk-broadcast-windows-x86_64.exe"), "{url}");
             std::fs::write(path, asset).map_err(|e| e.to_string())?;
-            Ok(hex(&Sha256::digest(asset)))
+            Ok(hex_encode(&Sha256::digest(asset)))
         };
         (Box::new(fetch), Box::new(download))
     }
@@ -1160,7 +1157,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("f");
         let got = download(&url, &path, 1024).unwrap();
-        assert_eq!(got, hex(&Sha256::digest(b"payload")));
+        assert_eq!(got, hex_encode(&Sha256::digest(b"payload")));
         assert_eq!(std::fs::read(&path).unwrap(), b"payload");
         let head = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         for line in head.lines().skip(1).filter(|l| !l.is_empty()) {
@@ -1190,7 +1187,7 @@ mod tests {
         let (url, _rx) = serve(200, "payload".into());
         assert_eq!(
             download(&url, &dir.path().join("f"), 7),
-            Ok(hex(&Sha256::digest(b"payload")))
+            Ok(hex_encode(&Sha256::digest(b"payload")))
         );
         let (url, _rx) = serve(200, "payload".into());
         assert_eq!(fetch(&url, 7), Ok(b"payload".to_vec()));
