@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tuhis/gawk/gawk-mumble-bridge/internal/mumble"
 	"github.com/Tuhis/gawk/gawk-mumble-bridge/internal/murmurice"
 	"github.com/Tuhis/gawk/gawk-server/voice"
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -669,24 +670,15 @@ func (m *iceMirror) findPathLocked(path []string) (uint32, bool) {
 	return id, true
 }
 
+// iceRoomFlags is roomFlags for a user read over Ice.
 func iceRoomFlags(u murmurice.User) uint8 {
-	var f uint8
-	if u.SelfMute {
-		f |= wire.RoomVoiceUserSelfMute
-	}
-	if u.SelfDeaf {
-		f |= wire.RoomVoiceUserSelfDeaf
-	}
-	if u.Mute {
-		f |= wire.RoomVoiceUserMute
-	}
-	if u.Deaf {
-		f |= wire.RoomVoiceUserDeaf
-	}
-	if u.Suppress {
-		f |= wire.RoomVoiceUserSuppressed
-	}
-	return f
+	return roomFlags(mumble.User{
+		Mute:     u.Mute,
+		Deaf:     u.Deaf,
+		Suppress: u.Suppress,
+		SelfMute: u.SelfMute,
+		SelfDeaf: u.SelfDeaf,
+	})
 }
 
 // IceStatus is /statusz's ice object (D12).
