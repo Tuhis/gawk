@@ -158,18 +158,12 @@ function parseGrant(query: string): string | null {
   return v !== null && v !== '' ? v : null;
 }
 
-// The broadcast route's `?room=` code, kept as typed like a room link's. A
-// malformed one is ignored: the link still opens the broadcast page.
-function parseRoomParam(query: string): string | null {
+// A room code in the query, kept as typed like a room link's: the broadcast
+// route's `?room=` and the OBS page's `?for=` (R99). A malformed one is
+// ignored: the link still opens the page.
+function parseRoomCodeParam(query: string, name: 'room' | 'for'): string | null {
   if (query === '') return null;
-  const v = new URLSearchParams(query).get('room');
-  return v !== null && isValidRoomCode(v) ? v : null;
-}
-
-// The OBS page's `?for=` room code (R99), checked like a room link's.
-function parseForParam(query: string): string | null {
-  if (query === '') return null;
-  const v = new URLSearchParams(query).get('for');
+  const v = new URLSearchParams(query).get(name);
   return v !== null && isValidRoomCode(v) ? v : null;
 }
 
@@ -239,13 +233,13 @@ export function parseRoute(hash: string): Route {
   if (path === 'broadcast') {
     return {
       view: 'broadcaster',
-      room: parseRoomParam(query),
+      room: parseRoomCodeParam(query, 'room'),
       nick: parseNickParam(query),
       desktop: parseDesktopParam(query),
       ...parseQuery(query),
     };
   }
-  if (path === 'broadcast/obs') return { view: 'broadcaster-obs', forRoom: parseForParam(query), ...parseQuery(query) };
+  if (path === 'broadcast/obs') return { view: 'broadcaster-obs', forRoom: parseRoomCodeParam(query, 'for'), ...parseQuery(query) };
   if (path === 'broadcast/obs/room') return { view: 'obs-room', ...parseQuery(query) };
   if (path === 'terms') return { view: 'terms' };
   if (path === 'blocked') return { view: 'blocked' };
