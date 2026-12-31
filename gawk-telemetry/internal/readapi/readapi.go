@@ -607,13 +607,7 @@ func (a *API) Diagnose(sessionID string) (*rules.Report, error) {
 		return nil, err
 	}
 	row, in, relayObs := a.joinedRow(ref, lines)
-
-	f := a.factsFor(row, in, relayObs)
-	rep := rules.Evaluate(f, a.rs)
-	rep.Subject = sessionID
-	if a.dashboard != "" {
-		rep.DashboardURL = a.dashboard + "#/session/" + sessionID
-	}
+	rep := a.DiagnoseRow(row, in, relayObs)
 	return &rep, nil
 }
 
