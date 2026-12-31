@@ -3,6 +3,7 @@
 //! but the vectors are mirrored by rule, exactly like the carrier framing.
 
 use crate::error::WireError;
+use crate::messages::check_prefix;
 use crate::{TYPE_STRIPE_STATE, VERSION};
 
 /// Exact size of a StripeState datagram.
@@ -61,15 +62,7 @@ pub fn parse_stripe_state(msg: &[u8]) -> Result<StripeState, WireError> {
             need: STRIPE_STATE_SIZE,
         });
     }
-    if msg[0] != VERSION {
-        return Err(WireError::BadVersion(msg[0]));
-    }
-    if msg[1] != TYPE_STRIPE_STATE {
-        return Err(WireError::BadType {
-            got: msg[1],
-            want: TYPE_STRIPE_STATE,
-        });
-    }
+    check_prefix(msg, TYPE_STRIPE_STATE)?;
     if msg[2] & !STRIPE_FLAG_STRIPED != 0 {
         return Err(WireError::UnknownStripeFlags(msg[2]));
     }

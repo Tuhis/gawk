@@ -906,7 +906,7 @@ impl<'a> Reader<'a> {
         Err(self.sentinel.clone())
     }
 
-    fn take(&mut self, n: usize) -> Result<&'a [u8], WireError> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], WireError> {
         if self.off + n > self.buf.len() {
             return self.fail();
         }

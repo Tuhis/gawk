@@ -20,6 +20,7 @@
 //! app (docs/67 D14). Its tests restate `parity_test.go`'s recovery cases.
 
 use crate::error::WireError;
+use crate::messages::check_prefix;
 use crate::{
     MAX_CHUNK_PAYLOAD, MAX_DATAGRAM_SIZE, TYPE_PARITY_CHUNK, TYPE_RELAY_CAPABILITIES, VERSION,
 };
@@ -375,15 +376,7 @@ pub fn parse_parity_chunk(dgram: &[u8]) -> Result<(ParityChunkHeader, &[u8]), Wi
             max: MAX_DATAGRAM_SIZE,
         });
     }
-    if dgram[0] != VERSION {
-        return Err(WireError::BadVersion(dgram[0]));
-    }
-    if dgram[1] != TYPE_PARITY_CHUNK {
-        return Err(WireError::BadType {
-            got: dgram[1],
-            want: TYPE_PARITY_CHUNK,
-        });
-    }
+    check_prefix(dgram, TYPE_PARITY_CHUNK)?;
     let h = ParityChunkHeader {
         frame_id: u32::from_be_bytes(dgram[2..6].try_into().unwrap()),
         parity_index: dgram[6],
@@ -439,15 +432,7 @@ pub fn parse_relay_capabilities(msg: &[u8]) -> Result<RelayCapabilities, WireErr
             need: RELAY_CAPABILITIES_SIZE,
         });
     }
-    if msg[0] != VERSION {
-        return Err(WireError::BadVersion(msg[0]));
-    }
-    if msg[1] != TYPE_RELAY_CAPABILITIES {
-        return Err(WireError::BadType {
-            got: msg[1],
-            want: TYPE_RELAY_CAPABILITIES,
-        });
-    }
+    check_prefix(msg, TYPE_RELAY_CAPABILITIES)?;
     let c = RelayCapabilities {
         flags: u16::from_be_bytes(msg[2..4].try_into().unwrap()),
         parity_level: msg[4],

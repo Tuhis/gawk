@@ -18,7 +18,8 @@ use crate::{
     VIDEO_CHUNK_HEADER_SIZE, VIDEO_UNDELIVERABLE_SIZE, VIEWER_COUNT_SIZE,
 };
 
-fn check_prefix(buf: &[u8], want_type: u8) -> Result<(), WireError> {
+/// The version and type bytes; the caller checked the length.
+pub(crate) fn check_prefix(buf: &[u8], want_type: u8) -> Result<(), WireError> {
     if buf[0] != VERSION {
         return Err(WireError::BadVersion(buf[0]));
     }
