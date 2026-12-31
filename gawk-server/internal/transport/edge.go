@@ -12,7 +12,6 @@ package transport
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -25,7 +24,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/quic-go/quic-go"
 	"github.com/quic-go/webtransport-go"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
@@ -987,15 +985,7 @@ func (e *internalStatusError) Unwrap() error { return e.err }
 // InsecureSkipVerify), tight in-cluster QUIC timers, PSK appended here.
 func newEdgeDialer(serverName, psk string, rootCAs *x509.CertPool, log *slog.Logger) edgeDialer {
 	return func(ctx context.Context, addr, path string) (edgeUpstream, error) {
-		d := &webtransport.Transport{
-			TLSClientConfig: &tls.Config{ServerName: serverName, RootCAs: rootCAs},
-			QUICConfig: &quic.Config{
-				EnableDatagrams:                  true,
-				EnableStreamResetPartialDelivery: true,
-				MaxIdleTimeout:                   edgeIdleTimeout,
-				KeepAlivePeriod:                  edgeKeepAlive,
-			},
-		}
+		d := newInternalTransport(serverName, rootCAs)
 		// QueryEscape so an arbitrary PSK can never break (or smuggle params
 		// into) the query string; the origin's Query().Get decodes it back.
 		target := "https://" + addr + path + "&psk=" + url.QueryEscape(psk)

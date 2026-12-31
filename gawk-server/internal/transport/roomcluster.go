@@ -3,7 +3,6 @@ package transport
 import (
 	"context"
 	"crypto/subtle"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/quic-go/quic-go"
 	"github.com/quic-go/webtransport-go"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
@@ -89,15 +87,7 @@ type roomProxyDialer func(ctx context.Context, addr, path string) (status int, u
 // timers, PSK and internal Origin).
 func newRoomProxyDialer(serverName, psk string, rootCAs *x509.CertPool) roomProxyDialer {
 	return func(ctx context.Context, addr, path string) (int, *roomProxyUpstream, error) {
-		d := &webtransport.Transport{
-			TLSClientConfig: &tls.Config{ServerName: serverName, RootCAs: rootCAs},
-			QUICConfig: &quic.Config{
-				EnableDatagrams:                  true,
-				EnableStreamResetPartialDelivery: true,
-				MaxIdleTimeout:                   edgeIdleTimeout,
-				KeepAlivePeriod:                  edgeKeepAlive,
-			},
-		}
+		d := newInternalTransport(serverName, rootCAs)
 		target := "https://" + addr + path + "&psk=" + url.QueryEscape(psk)
 		rsp, sess, err := d.Dial(ctx, target, http.Header{"Origin": []string{internalEdgeOrigin}})
 		if err != nil {
