@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
@@ -17,8 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/webtransport-go"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
@@ -580,11 +577,7 @@ type roomVoucher func(ctx context.Context, addr, code string, gen int64, req roo
 // newRoomVoucher is the internal room dialer's twin for the vouch POST:
 // same server name, roots and PSK, HTTP/3 on the pod's listener.
 func newRoomVoucher(serverName, psk string, rootCAs *x509.CertPool) roomVoucher {
-	tr := &http3.Transport{
-		TLSClientConfig: &tls.Config{ServerName: serverName, RootCAs: rootCAs},
-		QUICConfig:      &quic.Config{MaxIdleTimeout: edgeIdleTimeout, KeepAlivePeriod: edgeKeepAlive},
-	}
-	hc := &http.Client{Transport: tr, Timeout: roomVouchTimeout}
+	hc := newPodHTTPClient(serverName, rootCAs, roomVouchTimeout)
 	return func(ctx context.Context, addr, code string, gen int64, req roomVouchRequest) error {
 		body, err := json.Marshal(req)
 		if err != nil {
@@ -596,19 +589,11 @@ func newRoomVoucher(serverName, psk string, rootCAs *x509.CertPool) roomVoucher 
 		if err != nil {
 			return err
 		}
-		hr.Header.Set("Content-Type", "application/json")
-		rsp, err := hc.Do(hr)
+		status, err := sendPodJSON(hc, hr)
 		if err != nil {
-			// The URL carries the PSK: never let it reach a log.
-			var ue *url.Error
-			if errors.As(err, &ue) {
-				err = ue.Err
-			}
 			return fmt.Errorf("%w: wall home %s: %v", roomsrv.ErrUnavailable, addr, err)
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(rsp.Body, 4096))
-		_ = rsp.Body.Close()
-		return vouchError(rsp.StatusCode)
+		return vouchError(status)
 	}
 }
 
