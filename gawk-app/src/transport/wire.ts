@@ -31,6 +31,8 @@
 // of the input. Callers that retain them past the datagram buffer's
 // lifetime must copy.
 
+import { bytesToHex } from '../lib/bytes';
+
 export const WIRE_VERSION = 0x01;
 
 export const TYPE_VIDEO_CHUNK = 0x01;
@@ -791,12 +793,6 @@ export function telemetrySessionId(tokenHex: string): string {
     );
   }
   return tokenHex.slice(8, 8 + TELEMETRY_SESSION_ID_LEN);
-}
-
-function bytesToHex(b: Uint8Array): string {
-  let s = '';
-  for (const byte of b) s += byte.toString(16).padStart(2, '0');
-  return s;
 }
 
 function hexToBytes(hex: string, want: number, what: string): Uint8Array {

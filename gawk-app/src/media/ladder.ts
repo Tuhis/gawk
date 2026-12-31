@@ -33,6 +33,13 @@ export interface TargetSize {
   height: number;
 }
 
+// Encoders typically want even dimensions; H.264 additionally wants
+// macroblock alignment. Rounding down to even keeps H.264 in the running
+// even when getDisplayMedia hands us weird sizes on some DPI/monitor combos.
+export function roundDownToEven(n: number): number {
+  return n - (n % 2);
+}
+
 function roundToEven(n: number): number {
   const r = Math.round(n);
   return r - (r % 2);

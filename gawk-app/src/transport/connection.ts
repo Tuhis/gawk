@@ -231,11 +231,7 @@ export async function connectWebTransport(
   return wt;
 }
 
-export function bytesToHex(bytes: Uint8Array): string {
-  let out = '';
-  for (const b of bytes) out += b.toString(16).padStart(2, '0');
-  return out;
-}
+export { bytesToHex } from '../lib/bytes';
 
 export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
   const clean = hex.trim().toLowerCase();

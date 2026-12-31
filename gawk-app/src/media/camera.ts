@@ -11,7 +11,7 @@
 // frame carries: which device the browser opened and which way it faces.
 
 import { startCapture, stopCapture, type FrameHandler } from './capture';
-import { computeTargetSize, type ResolutionRung } from './ladder';
+import { computeTargetSize, roundDownToEven, type ResolutionRung } from './ladder';
 import { DEFAULT_CODEC_PREFERENCES, type CaptureConfig } from './types';
 
 // docs/93 D5 (OD3): 1280×720, 30 fps, about 1.2 Mbit/s. One rate for every
@@ -56,15 +56,11 @@ export function cameraConstraints(choice: CameraChoice = {}): MediaStreamConstra
   return { video, audio: false };
 }
 
-function even(n: number): number {
-  return n - (n % 2);
-}
-
 // The size a frame is encoded at: the frame's own, capped to the profile.
 export function cameraEncodeSize(frameWidth: number, frameHeight: number): { width: number; height: number } {
   const capped = computeTargetSize(frameWidth, frameHeight, CAMERA_RESOLUTION_RUNG);
   const size = capped ?? { width: frameWidth, height: frameHeight };
-  return { width: even(size.width), height: even(size.height) };
+  return { width: roundDownToEven(size.width), height: roundDownToEven(size.height) };
 }
 
 // The encoder config for a camera frame of this size (already capped by the

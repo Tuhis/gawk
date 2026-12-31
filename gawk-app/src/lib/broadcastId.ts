@@ -1,9 +1,7 @@
 // Shared broadcast-code helpers for the production UI (landing code entry,
 // routing, viewer). The relay mints 6-char codes from an unambiguous alphabet
-// (no 0/O/1/I/L); BROADCAST_ID_ALPHABET is the source of truth in wire.ts.
-import { BROADCAST_ID_ALPHABET } from '../transport/wire';
-
-export const BROADCAST_ID_LENGTH = 6;
+// (no 0/O/1/I/L); wire.ts holds that alphabet and the length.
+import { BROADCAST_ID_ALPHABET, BROADCAST_ID_LENGTH } from '../transport/wire';
 
 // Uppercase and keep only alphabet characters, capped at the code length.
 // Used by the segmented code input to filter typing and paste.

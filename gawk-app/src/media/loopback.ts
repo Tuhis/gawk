@@ -2,6 +2,7 @@ import { log } from '../lib/logger';
 import { startCapture, stopCapture, type CaptureHandle } from './capture';
 import { Encoder, probeHardwareSupport, type EncodedFrame, type EncoderConfigured } from './encoder';
 import { Decoder, type DecodedFrame } from './decoder';
+import { roundDownToEven } from './ladder';
 import type { CaptureConfig, PipelineStats } from './types';
 import { EMPTY_STATS } from './types';
 
@@ -13,13 +14,6 @@ export interface LoopbackCallbacks {
   onCapturePathChosen: (path: string) => void;
   onError: (err: Error) => void;
   onEnded: () => void;
-}
-
-// Encoders typically want even dimensions; H.264 additionally wants
-// macroblock alignment. Rounding down to even keeps H.264 in the running
-// even when getDisplayMedia hands us weird sizes on some DPI/monitor combos.
-function roundDownToEven(n: number): number {
-  return n - (n % 2);
 }
 
 export class LoopbackPipeline {
