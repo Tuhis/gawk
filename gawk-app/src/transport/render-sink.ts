@@ -199,23 +199,7 @@ export class WebGLRenderSink implements RenderSink {
     this.canvas = canvas;
     this.gl = gl;
 
-    const program = gl.createProgram();
-    if (!program) throw new Error('WebGL createProgram failed');
-    gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
-    gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(`WebGL program link failed: ${gl.getProgramInfoLog(program) ?? ''}`);
-    }
-    gl.useProgram(program);
-
-    const quad = gl.createBuffer();
-    if (!quad) throw new Error('WebGL createBuffer failed');
-    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const pos = gl.getAttribLocation(program, 'pos');
-    gl.enableVertexAttribArray(pos);
-    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+    setUpQuadProgram(gl, FRAGMENT_SHADER);
 
     const texture = gl.createTexture();
     if (!texture) throw new Error('WebGL createTexture failed');
@@ -285,23 +269,7 @@ export class InterpolatingWebGLRenderSink implements RenderSink {
     this.canvas = canvas;
     this.gl = gl;
 
-    const program = gl.createProgram();
-    if (!program) throw new Error('WebGL createProgram failed');
-    gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
-    gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, BLEND_FRAGMENT_SHADER));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(`WebGL program link failed: ${gl.getProgramInfoLog(program) ?? ''}`);
-    }
-    gl.useProgram(program);
-
-    const quad = gl.createBuffer();
-    if (!quad) throw new Error('WebGL createBuffer failed');
-    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const pos = gl.getAttribLocation(program, 'pos');
-    gl.enableVertexAttribArray(pos);
-    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+    const program = setUpQuadProgram(gl, BLEND_FRAGMENT_SHADER);
 
     for (const unit of [0, 1]) {
       const texture = gl.createTexture();
@@ -363,6 +331,29 @@ export class InterpolatingWebGLRenderSink implements RenderSink {
   drawnFrames(): number {
     return this.drawn;
   }
+}
+
+// Links the shared vertex shader with `fragmentShader`, makes the program
+// current and binds the full-canvas quad it draws.
+function setUpQuadProgram(gl: GL, fragmentShader: string): WebGLProgram {
+  const program = gl.createProgram();
+  if (!program) throw new Error('WebGL createProgram failed');
+  gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
+  gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, fragmentShader));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(`WebGL program link failed: ${gl.getProgramInfoLog(program) ?? ''}`);
+  }
+  gl.useProgram(program);
+
+  const quad = gl.createBuffer();
+  if (!quad) throw new Error('WebGL createBuffer failed');
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const pos = gl.getAttribLocation(program, 'pos');
+  gl.enableVertexAttribArray(pos);
+  gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+  return program;
 }
 
 function compileShader(gl: GL, type: number, source: string): WebGLShader {
