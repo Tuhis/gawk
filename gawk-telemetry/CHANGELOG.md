@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.25.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.25.0...gawk-telemetry/v1.25.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **telemetry:** keep non-ASCII names intact in the fields list ([#1252](https://github.com/Tuhis/gawk/issues/1252)) ([c714d8c](https://github.com/Tuhis/gawk/commit/c714d8c2037aee32f9aacd38f09eafebd37371df))
+
 ## [1.25.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.2...gawk-telemetry/v1.25.0) (2026-12-30)
 
 

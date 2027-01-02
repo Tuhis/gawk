@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.86.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.85.1...gawk-app/v0.86.0) (2027-01-02)
+
+
+### Features
+
+* **app:** start streaming in a room without leaving it ([#1204](https://github.com/Tuhis/gawk/issues/1204)) ([95d7d18](https://github.com/Tuhis/gawk/commit/95d7d188ad1490c78e0e0e11fc676b10109f74cb))
+
 ## [0.85.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.85.0...gawk-app/v0.85.1) (2026-12-30)
 
 

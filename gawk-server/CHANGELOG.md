@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.53.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.52.0...gawk-server/v0.53.0) (2027-01-02)
+
+
+### Features
+
+* **app:** start streaming in a room without leaving it ([#1204](https://github.com/Tuhis/gawk/issues/1204)) ([95d7d18](https://github.com/Tuhis/gawk/commit/95d7d188ad1490c78e0e0e11fc676b10109f74cb))
+
+
+### Bug Fixes
+
+* **relay:** keep the cluster secret out of errors for a malformed pod address ([#1251](https://github.com/Tuhis/gawk/issues/1251)) ([3658d75](https://github.com/Tuhis/gawk/commit/3658d751cf4d0a7fd1087c6405248a63aa2074e2))
+
 ## [0.52.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.51.1...gawk-server/v0.52.0) (2026-12-30)
 
 
