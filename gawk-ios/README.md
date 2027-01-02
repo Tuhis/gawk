@@ -19,6 +19,7 @@ app/GawkTests/           Swift unit tests, run in the Simulator
 app/GawkUITests/         UI tests, against a local relay
 scripts/build-core.sh    builds the core and its Swift bindings for one platform
 scripts/check-theme.sh   Theme.swift's colours against gawk-app's and the desktop's tokens
+scripts/check-privacy-manifest.py  CI: the built app's required-reason APIs against PrivacyInfo.xcprivacy
 scripts/room-fixtures.sh the rooms the UI tests watch and join
 scripts/fixtures-streaming.sh  whether every fixture still delivers video
 scripts/settle.sh        CI: waits for the runner to go quiet after the Simulator boots

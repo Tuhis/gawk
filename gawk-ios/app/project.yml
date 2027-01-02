@@ -77,6 +77,11 @@ targets:
         # The broadcast's Live Activity (docs/70 D15), drawn by the
         # GawkLiveActivity extension.
         NSSupportsLiveActivities: true
+        # Export compliance: the app's only encryption is standard TLS 1.3
+        # (QUIC, through rustls and aws-lc), protecting its own streams, which
+        # is exempt. Declared here so App Store Connect doesn't ask the
+        # question for every build.
+        ITSAppUsesNonExemptEncryption: false
         # R94 (docs/98): room voice and the room camera, asked for only when
         # the user joins voice or turns the camera on.
         NSMicrophoneUsageDescription: gawk uses the microphone when you join a room's voice chat.
