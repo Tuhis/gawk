@@ -1,9 +1,9 @@
 {
-  "gawk-server": "0.52.0",
-  "gawk-app": "0.85.1",
-  "gawk-telemetry": "1.25.0",
+  "gawk-server": "0.53.0",
+  "gawk-app": "0.86.0",
+  "gawk-telemetry": "1.25.1",
   "gawk-broadcast-desktop": "2.26.2",
-  "gawk-admin": "1.17.0",
+  "gawk-admin": "1.17.1",
   "gawk-ios": "1.18.0",
   "gawk-sampler": "1.2.2",
   "gawk-mumble-bridge": "1.5.1",

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.17.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.17.0...gawk-admin/v1.17.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **admin:** drop a bus event Postgres can never store ([#1221](https://github.com/Tuhis/gawk/issues/1221)) ([f80e69f](https://github.com/Tuhis/gawk/commit/f80e69f7f0da68a50b13e459726a0aa50a0fb5f2))
+* **admin:** leave out the watch link when a local relay's broadcast has no ID ([#1253](https://github.com/Tuhis/gawk/issues/1253)) ([d088371](https://github.com/Tuhis/gawk/commit/d088371cdd21bf0ee8ccf092b0bcbc8da3320a8b))
+
 ## [1.17.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.16.1...gawk-admin/v1.17.0) (2026-12-30)
 
 
