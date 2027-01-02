@@ -21,12 +21,12 @@ script for what counts as a dependency here and why.
 
 **Scope:** `cargo tree -e normal --target aarch64-linux-android -p gawk-android-core` for the Rust core, and the release build's Gradle runtime classpath (`./gradlew :app:runtimeLicenses`, licences as each POM declares them) — build- and dev-dependencies and test libraries are excluded because they are not part of the shipped app.
 
-## Summary — 284 packages
+## Summary — 285 packages
 
 | License (as declared) | Packages |
 |---|---:|
 | `Apache-2.0` | 133 |
-| `MIT OR Apache-2.0` | 84 |
+| `MIT OR Apache-2.0` | 85 |
 | `Unicode-3.0` | 15 |
 | `MIT` | 13 |
 | `Apache-2.0 OR MIT` | 11 |
@@ -180,6 +180,7 @@ script for what counts as a dependency here and why.
 | `aws-lc-rs` | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | Copyright 2015-2016 Brian Smith |
 | `aws-lc-sys` | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Copyright (c) 2014-2024 Google Inc<br>Copyright (c) 2025-2026 Google Inc<br>Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved<br>Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved<br>Copyright (c) The mlkem-native project authors<br>Copyright (c) The mldsa-native project authors<br>Copyright (c) 2015-2020 the fiat-crypto authors<br>Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de><br>Copyright 2008 Google Inc<br>Copyright (c) The Go Authors. All rights reserved |
 | `base64` | 0.23.1 | `MIT OR Apache-2.0` | Copyright (c) 2025 Alice Maz, Marshall Pierce |
+| `base64` | 0.22.1 | `MIT OR Apache-2.0` | Copyright (c) 2015 Alice Maz |
 | `bitflags` | 2.13.3 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
 | `block-buffer` | 0.12.3 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
 | `bytes` | 1.12.2 | `MIT` | Copyright (c) 2018 Carl Lerche |
@@ -265,7 +266,7 @@ script for what counts as a dependency here and why.
 | `org.jetbrains:annotations` | 23.0.0 | `Apache-2.0` | — |
 | `org.jspecify:jspecify` | 1.0.0 | `Apache-2.0` | — |
 | `org.rustls:rustls-platform-verifier` | 0.2.0 | `MIT OR Apache-2.0` | — |
-| `pem` | 4.0.1 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
+| `pem` | 3.0.6 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
 | `percent-encoding` | 2.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `pin-project-lite` | 0.2.19 | `Apache-2.0 OR MIT` | — |
 | `potential_utf` | 0.1.6 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
@@ -326,8 +327,8 @@ script for what counts as a dependency here and why.
 | `utf_types` | 1.0.0 | `Apache-2.0 OR MIT` | — |
 | `webpki-roots` | 1.0.12 | `CDLA-Permissive-2.0` | — |
 | `writeable` | 0.6.4 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
-| `wtransport` | 0.7.2 | `MIT OR Apache-2.0` | Copyright (c) 2023 Biagio Festa |
-| `wtransport-proto` | 0.7.2 | `MIT OR Apache-2.0` | Copyright (c) 2023 Biagio Festa |
+| `wtransport` | 0.8.0 | `MIT OR Apache-2.0` | — |
+| `wtransport-proto` | 0.8.0 | `MIT OR Apache-2.0` | — |
 | `x509-parser` | 0.18.1 | `MIT OR Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
 | `yasna` | 0.6.0 | `MIT OR Apache-2.0` | Copyright (c) 2016 Masaki Hara |
 | `yoke` | 0.8.4 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
@@ -746,9 +747,9 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### 3. Apache-2.0 — 7 packages
+### 3. Apache-2.0 — 5 packages
 
-Applies to: `android_log-sys`, `android_logger`, `crc32fast`, `env_filter`, `jni-sys`, `wtransport`, `wtransport-proto`
+Applies to: `android_log-sys`, `android_logger`, `crc32fast`, `env_filter`, `jni-sys`
 
 ```
 Apache License
@@ -3968,9 +3969,9 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### 34. MIT — 10 packages
+### 34. MIT — 8 packages
 
-Applies to: `crc32fast`, `miniz_oxide`, `rustls-platform-verifier`, `simd-adler32`, `simdutf8`, `static_assertions`, `tokio`, `ureq`, `wtransport`, `wtransport-proto`
+Applies to: `crc32fast`, `miniz_oxide`, `rustls-platform-verifier`, `simd-adler32`, `simdutf8`, `static_assertions`, `tokio`, `ureq`
 
 ```
 MIT License
@@ -4001,7 +4002,7 @@ Applies to: `aho-corasick`, `base64`, `data-encoding`, `memchr`, `pem`, `typenum
 ```
 The MIT License (MIT)
 
-Copyright (c) 2015 Andrew Gallant
+Copyright (c) 2015 Alice Maz
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

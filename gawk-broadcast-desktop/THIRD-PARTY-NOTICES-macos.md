@@ -17,11 +17,11 @@ script for what counts as a dependency here and why.
 
 **Scope:** `cargo tree -e normal --target aarch64-apple-darwin` — build- and dev-dependencies (proc macros, test harnesses) are excluded because they are not part of the shipped bundle.
 
-## Summary — 288 packages
+## Summary — 289 packages
 
 | License (as declared) | Packages |
 |---|---:|
-| `MIT OR Apache-2.0` | 118 |
+| `MIT OR Apache-2.0` | 119 |
 | `MIT` | 44 |
 | `Apache-2.0 OR MIT` | 26 |
 | `Unicode-3.0` | 22 |
@@ -66,6 +66,7 @@ script for what counts as a dependency here and why.
 | `aws-lc-rs` | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | Copyright 2015-2016 Brian Smith |
 | `aws-lc-sys` | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Copyright (c) 2014-2024 Google Inc<br>Copyright (c) 2025-2026 Google Inc<br>Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved<br>Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved<br>Copyright (c) The mlkem-native project authors<br>Copyright (c) The mldsa-native project authors<br>Copyright (c) 2015-2020 the fiat-crypto authors<br>Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de><br>Copyright 2008 Google Inc<br>Copyright (c) The Go Authors. All rights reserved |
 | `base64` | 0.23.1 | `MIT OR Apache-2.0` | Copyright (c) 2025 Alice Maz, Marshall Pierce |
+| `base64` | 0.22.1 | `MIT OR Apache-2.0` | Copyright (c) 2015 Alice Maz |
 | `bitflags` | 2.13.3 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
 | `bitflags` | 1.3.2 | `MIT/Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
 | `block-buffer` | 0.12.3 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
@@ -230,7 +231,7 @@ script for what counts as a dependency here and why.
 | `parley_data` | 0.12.0 | `Apache-2.0 OR MIT` | Copyright 2020 the Parley Authors |
 | `parley_emoji` | 0.12.0 | `MIT` | Copyright 2020 the Parley Authors<br>Copyright (c) 2026 Christian Hansen <chansen@cpan.org> |
 | `parley_engine` | 0.12.0 | `Apache-2.0 OR MIT` | Copyright 2025 the Parley Authors |
-| `pem` | 4.0.1 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
+| `pem` | 3.0.6 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
 | `percent-encoding` | 2.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `pico-args` | 0.5.0 | `MIT` | Copyright (c) 2019 Yevhenii Reizner |
 | `pin-project` | 1.2.0 | `Apache-2.0 OR MIT` | — |
@@ -325,8 +326,8 @@ script for what counts as a dependency here and why.
 | `weezl` | 0.1.12 | `MIT OR Apache-2.0` | Copyright (c) HeroicKatora 2020 |
 | `winit` | 0.30.13 | `Apache-2.0` | — |
 | `writeable` | 0.6.4 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
-| `wtransport` | 0.7.2 | `MIT OR Apache-2.0` | Copyright (c) 2023 Biagio Festa |
-| `wtransport-proto` | 0.7.2 | `MIT OR Apache-2.0` | Copyright (c) 2023 Biagio Festa |
+| `wtransport` | 0.8.0 | `MIT OR Apache-2.0` | — |
+| `wtransport-proto` | 0.8.0 | `MIT OR Apache-2.0` | — |
 | `x509-parser` | 0.18.1 | `MIT OR Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
 | `xmlwriter` | 0.1.0 | `MIT` | Copyright (c) 2019 Reizner Evgeniy |
 | `yasna` | 0.6.0 | `MIT OR Apache-2.0` | Copyright (c) 2016 Masaki Hara |
@@ -979,9 +980,9 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### 4. Apache-2.0 — 10 packages
+### 4. Apache-2.0 — 8 packages
 
-Applies to: `crc32fast`, `dpi`, `foreign-types`, `foreign-types-shared`, `glutin`, `quick-error`, `softbuffer`, `winit`, `wtransport`, `wtransport-proto`
+Applies to: `crc32fast`, `dpi`, `foreign-types`, `foreign-types-shared`, `glutin`, `quick-error`, `softbuffer`, `winit`
 
 ```
 Apache License
@@ -5269,9 +5270,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 45. MIT — 26 packages
+### 45. MIT — 24 packages
 
-Applies to: `arboard`, `const-field-offset`, `crc32fast`, `fdeflate`, `field-offset`, `half`, `image`, `image-webp`, `imagesize`, `linebender_resource_handle`, `miniz_oxide`, `muda` — and 14 more
+Applies to: `arboard`, `const-field-offset`, `crc32fast`, `fdeflate`, `field-offset`, `half`, `image`, `image-webp`, `imagesize`, `linebender_resource_handle`, `miniz_oxide`, `muda` — and 12 more
 
 ```
 MIT License
